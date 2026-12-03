@@ -1,0 +1,252 @@
+/**
+ * User Controller
+ * Saara user-management logic yahin hai: create, list, get, update, status, delete.
+ */
+
+import prisma from "../config/db.js";
+import { ApiError } from "../utils/ApiError.js";
+import { ApiResponse } from "../utils/ApiResponse.js";
+import { asyncHandler } from "../utils/asyncHandler.js";
+import { generateUserId } from "../utils/generateUserId.js";
+import { generateInitialPassword, hashPassword } from "../utils/generatePassword.js";
+import { parsePagination, buildPaginationMeta } from "../utils/pagination.js";
+import { ALLOWED_SORT_FIELDS, ROLES } from "../utils/constants.js";
+import { sanitizeUser } from "./auth.controller.js";
+
+// Sensitive fields hata kar sirf safe fields return karo
+const SAFE_FIELDS = { password: true, resetToken: true, resetTokenExpiry: true, passwordChangedAt: true };
+
+/* ────────────────────────────────────────────────
+ * 1. Create User
+ * ──────────────────────────────────────────────── */
+
+export const createUser = asyncHandler(async (req, res) => {
+  const { name, phone, email, gender, roles, status } = req.body;
+
+  // Sirf SuperAdmin SUPERADMIN role assign kar sakta hai
+  if (roles.includes(ROLES.SUPERADMIN) && !req.user.roles.includes(ROLES.SUPERADMIN)) {
+    throw new ApiError(403, "Only a Super Admin can assign the SUPERADMIN role.");
+  }
+
+  const normalizedEmail = email.trim().toLowerCase();
+  const normalizedPhone = phone.trim();
+
+  // Duplicate check
+  const [byEmail, byPhone] = await Promise.all([
+    prisma.user.findUnique({ where: { email: normalizedEmail }, select: { id: true } }),
+    prisma.user.findUnique({ where: { phone: normalizedPhone }, select: { id: true } }),
+  ]);
+  if (byEmail) throw new ApiError(409, "Email address is already registered.");
+  if (byPhone) throw new ApiError(409, "Phone number is already registered.");
+
+  // Auto-generated: unique userId + initial password (FirstName@123)
+  const userId = await generateUserId(prisma);
+  const password = await hashPassword(generateInitialPassword(name.trim()));
+
+  const user = await prisma.user.create({
+    data: {
+      userId,
+      name: name.trim(),
+      phone: normalizedPhone,
+      email: normalizedEmail,
+      gender,
+      password,
+      roles: [...new Set(roles)], // duplicate roles hata do
+      status: status || "ACTIVE",
+      mustChangePassword: true,
+    },
+  });
+
+  return ApiResponse.success(res, 201, "User created successfully.", sanitizeUser(user));
+});
+
+/* ────────────────────────────────────────────────
+ * 2. Get All Users (pagination + filters + search)
+ * ──────────────────────────────────────────────── */
+
+export const getAllUsers = asyncHandler(async (req, res) => {
+  const {
+    search, role, status, gender,
+    startDate, endDate, lastLoginStartDate, lastLoginEndDate,
+    sortBy = "createdAt", sortOrder = "desc",
+  } = req.query;
+
+  const { page, limit, skip, isPagination } = parsePagination(req.query);
+  const safeSortBy = ALLOWED_SORT_FIELDS.includes(sortBy) ? sortBy : "createdAt";
+
+  // Filters build karo
+  const where = {};
+
+  if (search) {
+    const term = search.trim();
+    where.OR = [
+      { name: { contains: term, mode: "insensitive" } },
+      { email: { contains: term, mode: "insensitive" } },
+      { phone: { contains: term, mode: "insensitive" } },
+      { userId: { contains: term, mode: "insensitive" } },
+    ];
+  }
+
+  if (role) where.roles = { hasSome: role.split(",").map((r) => r.trim().toUpperCase()) };
+  if (status) where.status = status;
+  if (gender) where.gender = gender;
+
+  if (startDate || endDate) {
+    where.createdAt = {
+      ...(startDate && { gte: new Date(startDate) }),
+      ...(endDate && { lte: new Date(endDate) }),
+    };
+  }
+
+  if (lastLoginStartDate || lastLoginEndDate) {
+    where.lastLoginAt = {
+      ...(lastLoginStartDate && { gte: new Date(lastLoginStartDate) }),
+      ...(lastLoginEndDate && { lte: new Date(lastLoginEndDate) }),
+    };
+  }
+
+  const findOptions = {
+    where,
+    orderBy: { [safeSortBy]: sortOrder },
+    omit: SAFE_FIELDS,
+    ...(isPagination ? { skip, take: limit } : {}),
+  };
+
+  const [total, users] = await Promise.all([
+    prisma.user.count({ where }),
+    prisma.user.findMany(findOptions),
+  ]);
+
+  return ApiResponse.success(res, 200, "Users fetched successfully.", users, {
+    pagination: buildPaginationMeta({ isPagination, totalRecords: total, page, limit }),
+  });
+});
+
+/* ────────────────────────────────────────────────
+ * 3. Get User (UUID se / public userId se)
+ * ──────────────────────────────────────────────── */
+
+export const getUserById = asyncHandler(async (req, res) => {
+  const user = await prisma.user.findUnique({
+    where: { id: req.params.id },
+    omit: SAFE_FIELDS,
+  });
+  if (!user) throw new ApiError(404, "User not found.");
+  return ApiResponse.success(res, 200, "User fetched successfully.", user);
+});
+
+export const getUserByUserId = asyncHandler(async (req, res) => {
+  const user = await prisma.user.findUnique({
+    where: { userId: req.params.userId.trim().toUpperCase() },
+    omit: SAFE_FIELDS,
+  });
+  if (!user) throw new ApiError(404, "User not found.");
+  return ApiResponse.success(res, 200, "User fetched successfully.", user);
+});
+
+/* ────────────────────────────────────────────────
+ * 4. Update User
+ * id / userId / password / lastLoginAt kabhi update nahi hote
+ * ──────────────────────────────────────────────── */
+
+export const updateUser = asyncHandler(async (req, res) => {
+  const { id } = req.params;
+  const { name, phone, email, gender, roles, status } = req.body;
+
+  const existing = await prisma.user.findUnique({ where: { id } });
+  if (!existing) throw new ApiError(404, "User not found.");
+
+  // SuperAdmin account sirf SuperAdmin modify kar sakta hai
+  if (existing.roles.includes("SUPERADMIN") && !req.user.roles.includes("SUPERADMIN")) {
+    throw new ApiError(403, "Only a Super Admin can modify another Super Admin's account.");
+  }
+
+  // SUPERADMIN role assign karne ka check
+  if (roles?.includes(ROLES.SUPERADMIN) && !req.user.roles.includes(ROLES.SUPERADMIN)) {
+    throw new ApiError(403, "Only a Super Admin can assign the SUPERADMIN role.");
+  }
+
+  const data = {};
+  if (name !== undefined) data.name = name.trim();
+  if (gender !== undefined) data.gender = gender;
+  if (status !== undefined) data.status = status;
+  if (roles !== undefined) data.roles = [...new Set(roles)];
+
+  if (email !== undefined) {
+    const normalized = email.trim().toLowerCase();
+    const conflict = await prisma.user.findUnique({ where: { email: normalized } });
+    if (conflict && conflict.id !== id) throw new ApiError(409, "Email address is already in use.");
+    data.email = normalized;
+  }
+
+  if (phone !== undefined) {
+    const normalized = phone.trim();
+    const conflict = await prisma.user.findUnique({ where: { phone: normalized } });
+    if (conflict && conflict.id !== id) throw new ApiError(409, "Phone number is already in use.");
+    data.phone = normalized;
+  }
+
+  const updated = await prisma.user.update({ where: { id }, data });
+  return ApiResponse.success(res, 200, "User updated successfully.", sanitizeUser(updated));
+});
+
+/* ────────────────────────────────────────────────
+ * 5. Update Status (ACTIVE / INACTIVE)
+ * ──────────────────────────────────────────────── */
+
+export const updateUserStatus = asyncHandler(async (req, res) => {
+  const { id } = req.params;
+  const { status } = req.body;
+
+  const existing = await prisma.user.findUnique({ where: { id } });
+  if (!existing) throw new ApiError(404, "User not found.");
+
+  // Last active SuperAdmin deactivate nahi ho sakta
+  if (status === "INACTIVE" && existing.roles.includes("SUPERADMIN")) {
+    const count = await prisma.user.count({
+      where: { roles: { has: "SUPERADMIN" }, status: "ACTIVE" },
+    });
+    if (count <= 1) throw new ApiError(409, "Cannot deactivate the last active Super Admin.");
+  }
+
+  const updated = await prisma.user.update({
+    where: { id },
+    data: {
+      status,
+      // Inactive hote hi saare tokens invalidate
+      ...(status === "INACTIVE" ? { passwordChangedAt: new Date() } : {}),
+    },
+  });
+
+  return ApiResponse.success(res, 200, "User status updated successfully.", sanitizeUser(updated));
+});
+
+/* ────────────────────────────────────────────────
+ * 6. Delete User
+ * ──────────────────────────────────────────────── */
+
+export const deleteUser = asyncHandler(async (req, res) => {
+  const { id } = req.params;
+
+  const existing = await prisma.user.findUnique({ where: { id } });
+  if (!existing) throw new ApiError(404, "User not found.");
+
+  // Khud ko delete nahi kar sakta
+  if (existing.id === req.user.id) {
+    throw new ApiError(409, "You cannot delete your own account.");
+  }
+
+  // Last active SuperAdmin delete nahi hoga
+  if (existing.roles.includes("SUPERADMIN")) {
+    const count = await prisma.user.count({
+      where: { roles: { has: "SUPERADMIN" }, status: "ACTIVE" },
+    });
+    if (count <= 1) throw new ApiError(409, "Cannot delete the last active Super Admin.");
+  }
+
+  // Associated OTPs clean karo phir user delete
+  await prisma.otp.deleteMany({ where: { userId: id } });
+  await prisma.user.delete({ where: { id } });
+
+  return ApiResponse.success(res, 200, "User deleted successfully.", null);
+});

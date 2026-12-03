@@ -1,0 +1,30 @@
+// Shared enums — sab masters yahin common wale
+// (module-specific enums apni model file me hain)
+
+enum Gender {
+  MALE
+  FEMALE
+  OTHER
+}
+
+enum Role {
+  SUPERADMIN
+  ADMIN
+  HOD
+  TRANSPORT_MANAGER
+  DISPATCH
+  GATE
+  LOADING
+  EMPLOYEE
+  DRIVER_TRANSPORTER
+}
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum OtpPurpose {
+  LOGIN
+  RESET_PASSWORD
+}

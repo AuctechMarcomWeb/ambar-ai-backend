@@ -1,0 +1,14 @@
+// Main Prisma schema — sirf datasource + generator.
+// Saare models alag-alag files me hain: prisma/models/*.prisma
+// (prismaSchemaFolder feature sab ko merge karta hai)
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")        // pooled — runtime queries
+  directUrl = env("DATABASE_URL_DIRECT") // direct — migrations
+}

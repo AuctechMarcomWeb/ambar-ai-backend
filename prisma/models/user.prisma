@@ -1,0 +1,35 @@
+// USER MASTER
+
+model User {
+  id                 String     @id @default(uuid())
+  userId             String     @unique // AMB12345 — public ID
+  name               String
+  phone              String     @unique
+  email              String     @unique
+  gender             Gender
+  password           String
+  roles              Role[]
+  status             UserStatus @default(ACTIVE)
+  fcmToken           String?
+  lastLoginAt        DateTime?
+  mustChangePassword Boolean    @default(true)
+
+  /// Token invalidation fence — is timestamp se purane JWT reject
+  passwordChangedAt DateTime?
+
+  /// Single-use reset token (hashed)
+  resetToken       String?
+  resetTokenExpiry DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  otps Otp[]
+
+  @@index([email])
+  @@index([phone])
+  @@index([userId])
+  @@index([status])
+  @@index([roles])
+  @@index([createdAt])
+}
