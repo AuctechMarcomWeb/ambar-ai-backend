@@ -1,0 +1,31 @@
+// DESIGNATION MASTER
+// designationId auto-sequence: "DG001", "DG002"...
+// Har designation ek Department se judi hoti hai.
+
+enum DesignationStatus {
+  ACTIVE
+  INACTIVE
+}
+
+model Designation {
+  id              String            @id @default(uuid())
+  designationId   String            @unique // "DG001", "DG002"
+  designationName String            @unique
+  designationCode String            @unique // short code e.g. "MGR", "EXEC"
+  status          DesignationStatus @default(ACTIVE)
+  isDeleted       Boolean           @default(false)
+  deletedAt       DateTime?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  // Department relation — jis department me ye designation hai
+  departmentId    String
+  department      Department        @relation(fields: [departmentId], references: [id])
+
+  @@index([designationName])
+  @@index([designationCode])
+  @@index([departmentId])
+  @@index([status])
+  @@index([isDeleted])
+  @@index([createdAt])
+}

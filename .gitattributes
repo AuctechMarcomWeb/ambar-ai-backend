@@ -1,0 +1,17 @@
+# Normalize line endings for all text files
+* text=auto eol=lf
+
+# Explicitly declare text files
+*.js    text eol=lf
+*.mjs   text eol=lf
+*.json  text eol=lf
+*.md    text eol=lf
+*.prisma text eol=lf
+*.ts    text eol=lf
+*.env   text eol=lf
+
+# Binary files — no conversion
+*.png   binary
+*.jpg   binary
+*.ico   binary
+*.node  binary

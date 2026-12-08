@@ -7,6 +7,7 @@ import express from "express";
 import helmet from "helmet";
 import cors from "cors";
 import morgan from "morgan";
+import compression from "compression";
 
 import { env } from "./config/env.js";
 import { generalRateLimit } from "./middleware/rateLimit.middleware.js";
@@ -18,6 +19,9 @@ const app = express();
 
 // ── Security headers ───────────────────────────
 app.use(helmet());
+
+// ── Gzip compression ──────────────────────────
+app.use(compression());
 
 // ── CORS ───────────────────────────────────────
 app.use(

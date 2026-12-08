@@ -1,0 +1,36 @@
+// TRANSPORTER MASTER
+// transporterCode auto-sequence: "TRP-0001", "TRP-0002"...
+
+enum TransporterStatus {
+  ACTIVE
+  INACTIVE
+}
+
+model Transporter {
+  id               String            @id @default(uuid())
+  transporterCode  String            @unique // "TRP-0001"
+  transporterName  String            @unique
+  contactPerson    String?
+  mobileNumber     String
+  email            String?
+  gstNumber        String?
+  panNumber        String?
+  address          String?
+  serviceArea      String?
+  bankName         String?
+  accountNumber    String?
+  ifscCode         String?
+  branchName       String?
+  status           TransporterStatus @default(ACTIVE)
+  isDeleted        Boolean           @default(false)
+  deletedAt        DateTime?
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  @@index([transporterName])
+  @@index([mobileNumber])
+  @@index([serviceArea])
+  @@index([status])
+  @@index([isDeleted])
+  @@index([createdAt])
+}

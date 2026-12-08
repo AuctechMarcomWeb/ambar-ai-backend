@@ -1,0 +1,39 @@
+// VENDOR & SERVICE PROVIDER MASTER
+// vendorCode auto-sequence: "VND-0001", "VND-0002"...
+
+enum VendorStatus {
+  ACTIVE
+  INACTIVE
+}
+
+model Vendor {
+  id              String       @id @default(uuid())
+  vendorCode      String       @unique // "VND-0001"
+  vendorName      String       @unique
+  vendorType      String
+  serviceCategory String?
+  contactPerson   String?
+  mobileNumber    String
+  email           String?
+  gstNumber       String?
+  panNumber       String?
+  address         String?
+  bankName        String?
+  accountNumber   String?
+  ifscCode        String?
+  branchName      String?
+  paymentTerms    String?
+  status          VendorStatus @default(ACTIVE)
+  isDeleted       Boolean      @default(false)
+  deletedAt       DateTime?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  @@index([vendorName])
+  @@index([vendorType])
+  @@index([serviceCategory])
+  @@index([mobileNumber])
+  @@index([status])
+  @@index([isDeleted])
+  @@index([createdAt])
+}

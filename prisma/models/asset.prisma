@@ -1,0 +1,53 @@
+// ASSET / MACHINERY MASTER
+// assetId auto-sequence: "AST-0001", "AST-0002"...
+// AssetCategory, Location (facility) se linked
+
+enum AssetStatus {
+  ACTIVE
+  UNDER_MAINTENANCE
+  INACTIVE
+}
+
+model Asset {
+  id                  String      @id @default(uuid())
+  assetId             String      @unique  // "AST-0001"
+  assetName           String      @unique
+  assetCode           String      @unique  // short code e.g. "CNC-01"
+  serialNumber        String?
+  manufacturer        String?
+  modelNumber         String?
+  purchaseDate        DateTime?
+  purchaseValue       Float?
+  warrantyExpiry      DateTime?
+  location            String?             // physical spot within facility
+
+  // Maintenance
+  lastMaintenanceDate DateTime?
+  nextMaintenanceDate DateTime?
+
+  status    AssetStatus @default(ACTIVE)
+  isDeleted Boolean     @default(false)
+  deletedAt DateTime?
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+
+  // Relations
+  assetCategoryId String
+  assetCategory   AssetCategory @relation(fields: [assetCategoryId], references: [id])
+
+  facilityId  String?
+  facility    Location? @relation(fields: [facilityId], references: [id])
+
+  departmentId String?
+  department   Department? @relation(fields: [departmentId], references: [id])
+
+  @@index([assetName])
+  @@index([assetCode])
+  @@index([assetCategoryId])
+  @@index([facilityId])
+  @@index([departmentId])
+  @@index([status])
+  @@index([isDeleted])
+  @@index([nextMaintenanceDate])
+  @@index([createdAt])
+}

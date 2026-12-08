@@ -1,0 +1,31 @@
+
+enum CompanyStatus {
+  ACTIVE
+  INACTIVE
+}
+
+model Company {
+  id            String        @id @default(uuid())
+  companyId     String        @unique   // "C001", "C002"
+  companyName   String        @unique
+  companyCode   String        @unique   // short code e.g. "AMBI", "TATA"
+  contactNumber String
+  state         String
+  city          String
+  status        CompanyStatus @default(ACTIVE)
+  isDeleted     Boolean       @default(false)
+  deletedAt     DateTime?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  // Is company ke saare locations
+  locations Location[]
+
+  @@index([companyName])
+  @@index([companyCode])
+  @@index([state])
+  @@index([city])
+  @@index([status])
+  @@index([isDeleted])
+  @@index([createdAt])
+}

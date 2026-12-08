@@ -20,6 +20,9 @@ model AssetCategory {
   createdAt    DateTime            @default(now())
   updatedAt    DateTime            @updatedAt
 
+  // Is category ke saare assets
+  assets Asset[]
+
   @@index([categoryName])
   @@index([assetType])
   @@index([status])

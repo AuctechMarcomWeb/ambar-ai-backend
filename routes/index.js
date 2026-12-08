@@ -7,6 +7,16 @@ import { Router } from "express";
 import authRoutes from "./auth.routes.js";
 import userRoutes from "./user.routes.js";
 import assetCategoryRoutes from "./assetCategory.routes.js";
+import companyRoutes from "./company.routes.js";
+import locationRoutes from "./location.routes.js";
+import departmentRoutes from "./department.routes.js";
+import designationRoutes from "./designation.routes.js";
+import assetRoutes from "./asset.routes.js";
+import customerRoutes from "./customer.routes.js";
+import vendorRoutes from "./vendor.routes.js";
+import transporterRoutes from "./transporter.routes.js";
+import vehicleRoutes from "./vehicle.routes.js";
+import driverRoutes from "./driver.routes.js";
 import prisma from "../config/db.js";
 
 const router = Router();
@@ -35,5 +45,15 @@ router.get("/health", async (req, res) => {
 router.use("/auth", authRoutes);
 router.use("/users", userRoutes);
 router.use("/asset-categories", assetCategoryRoutes);
+router.use("/companies", companyRoutes);
+router.use("/locations", locationRoutes);
+router.use("/departments", departmentRoutes);
+router.use("/designations", designationRoutes);
+router.use("/assets", assetRoutes);
+router.use("/customers", customerRoutes);
+router.use("/vendors", vendorRoutes);
+router.use("/transporters", transporterRoutes);
+router.use("/vehicles", vehicleRoutes);
+router.use("/drivers", driverRoutes);
 
 export default router;

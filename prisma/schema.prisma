@@ -1,6 +1,3 @@
-// Main Prisma schema — sirf datasource + generator.
-// Saare models alag-alag files me hain: prisma/models/*.prisma
-// (prismaSchemaFolder feature sab ko merge karta hai)
 
 generator client {
   provider = "prisma-client-js"

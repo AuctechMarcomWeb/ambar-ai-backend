@@ -655,3 +655,149 @@ Soft delete (isDeleted=true, hidden from default listing).
 
 ### DELETE /:id/permanent
 Permanent delete — record hamesha ke liye.
+
+---
+
+## Company / Facility APIs
+
+**Base:** `/api/v1/companies`
+**Auth:** Required — Roles: SUPERADMIN, ADMIN (all endpoints)
+
+### POST /
+Create company. `companyId` auto-generates ("C001", "C002"...).
+
+```json
+{
+  "companyName": "Ambee Industries",
+  "companyCode": "AMBI",
+  "contactNumber": "9876500001",
+  "state": "Madhya Pradesh",
+  "city": "Indore",
+  "status": "ACTIVE"
+}
+```
+- `companyCode`: uppercase ho jata hai, unique, sirf letters/numbers/hyphen
+- 409: duplicate name ya code
+
+### GET /
+Query params: `page`, `limit`, `isPagination`, `search` (name/code/ID/contact/state/city), `state`, `city`, `status`, `includeDeleted`, `startDate`, `endDate`, `sortBy`, `sortOrder`.
+
+### GET /:id | GET /by-company-id/C001
+404 if not found or soft-deleted.
+
+### PATCH /:id
+Update name/code/contact/state/city. categoryId never changes. 409 on duplicate.
+
+### PATCH /:id/status
+`{"status": "INACTIVE"}`
+
+### PATCH /:id/restore
+Undo soft delete.
+
+### DELETE /:id
+Soft delete (isDeleted=true).
+
+### DELETE /:id/permanent
+Permanent delete.
+
+---
+
+## Location APIs
+
+**Base:** `/api/v1/locations`
+**Auth:** Required — Roles: SUPERADMIN, ADMIN (all endpoints)
+
+### POST /
+`locationId` auto-generates ("L001", "L002"...). `companyId` = Company ka **UUID** (C001 nahi, UUID chahiye).
+
+```json
+{
+  "locationName": "Indore Main Plant",
+  "locationCode": "IND-01",
+  "companyId": "company-uuid-yahan",
+  "locationType": "PLANT",
+  "city": "Indore",
+  "status": "ACTIVE"
+}
+```
+- 404: companyId invalid ya company deleted
+- 409: duplicate locationName ya locationCode
+
+### GET /
+Query params: `page`, `limit`, `isPagination`, `search` (name/code/ID/type/city/company-name), `companyId` (UUID), `locationType`, `city`, `status`, `includeDeleted`, `startDate`, `endDate`, `sortBy`, `sortOrder`.
+Response me har location ke saath company ka naam bhi aata hai.
+
+### GET /:id | GET /by-location-id/L001
+
+### PATCH /:id
+Update name/code/companyId/type/city. 409 on duplicate.
+
+### PATCH /:id/status | PATCH /:id/restore | DELETE /:id | DELETE /:id/permanent
+
+---
+
+## Department APIs
+
+**Base:** `/api/v1/departments`
+**Auth:** Required — Roles: SUPERADMIN, ADMIN (all endpoints)
+
+### POST /
+`departmentId` auto-generates ("D001", "D002"...).
+
+```json
+{
+  "departmentName": "Human Resources",
+  "departmentCode": "HR",
+  "status": "ACTIVE"
+}
+```
+- `departmentCode`: uppercase, unique, sirf letters/numbers/hyphen
+- 409: duplicate name ya code
+
+### GET /
+Query params: `page`, `limit`, `isPagination`, `search` (name/code/ID), `status`, `includeDeleted`, `startDate`, `endDate`, `sortBy`, `sortOrder`.
+
+### GET /:id | GET /by-department-id/D001
+
+### PATCH /:id
+Update name/code. 409 on duplicate.
+
+### PATCH /:id/status
+`{"status": "INACTIVE"}`
+
+### PATCH /:id/restore | DELETE /:id | DELETE /:id/permanent
+
+---
+
+## Designation APIs
+
+**Base:** `/api/v1/designations`
+**Auth:** Required — Roles: SUPERADMIN, ADMIN (all endpoints)
+
+### POST /
+`designationId` auto-generates ("DG001", "DG002"...). `departmentId` = Department ka **UUID**.
+
+```json
+{
+  "designationName": "HR Manager",
+  "designationCode": "HR-MGR",
+  "departmentId": "department-uuid-yahan",
+  "status": "ACTIVE"
+}
+```
+- 404: departmentId invalid ya department deleted
+- 409: duplicate designationName ya designationCode
+- Response me department populate hota hai (id, departmentId, name, code)
+
+### GET /
+Query params: `page`, `limit`, `isPagination`, `search` (name/code/ID/department-name/department-code), `departmentId` (UUID), `status`, `includeDeleted`, `startDate`, `endDate`, `sortBy`, `sortOrder`.
+
+### GET /:id | GET /by-designation-id/DG001
+
+### PATCH /:id
+Update name/code/departmentId. 409 on duplicate.
+
+### PATCH /:id/status
+`{"status": "INACTIVE"}`
+
+### PATCH /:id/restore | DELETE /:id | DELETE /:id/permanent

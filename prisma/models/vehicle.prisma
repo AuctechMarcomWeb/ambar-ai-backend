@@ -1,0 +1,85 @@
+// VEHICLE MASTER
+// vehicleId auto-sequence: "VEH-0001", "VEH-0002"...
+
+enum VehicleOperationalStatus {
+  ACTIVE
+  UNDER_MAINTENANCE
+  INACTIVE
+}
+
+enum VehicleAvailability {
+  AVAILABLE
+  ON_TRIP
+  LOADING
+  UNLOADING
+  UNDER_MAINTENANCE
+  NOT_AVAILABLE
+}
+
+model Vehicle {
+  id                   String                   @id @default(uuid())
+  vehicleId            String                   @unique // "VEH-0001"
+
+  // ── Vehicle Details ──────────────────────────
+  registrationNumber   String                   @unique
+  vehicleType          String
+  make                 String?
+  model                String?
+  manufacturingYear    Int?
+  fuelType             String?
+  bodyType             String?
+  vehicleCapacity      Float?
+  capacityUnit         String?
+  chassisNumber        String?
+  engineNumber         String?
+  vehiclePhoto         String?                  // URL or file name
+
+  // ── Ownership & Assignment ───────────────────
+  ownershipType        String
+  ownerTransporter     String?
+  assignedDriver       String?
+  departmentId         String?
+  facilityId           String?
+
+  // ── Availability & Utilisation ───────────────
+  currentAvailability  VehicleAvailability      @default(AVAILABLE)
+  odometerReading      Float?
+  lastServiceDate      DateTime?
+  nextServiceDue       DateTime?
+  gpsEnabled           Boolean                  @default(false)
+  gpsDeviceId          String?
+
+  // ── Compliance Documents ─────────────────────
+  rcNumber             String?
+  rcExpiry             DateTime?
+  insurancePolicyNo    String?
+  insuranceCompany     String?
+  insuranceExpiry      DateTime?
+  fitnessExpiry        DateTime?
+  permitType           String?
+  permitNumber         String?
+  permitExpiry         DateTime?
+  pucExpiry            DateTime?
+  complianceDocuments  String?
+  documentFiles        String?                  // comma-separated file names
+
+  // ── Status & Remarks ─────────────────────────
+  operationalStatus    VehicleOperationalStatus @default(ACTIVE)
+  remarks              String?
+
+  isDeleted            Boolean                  @default(false)
+  deletedAt            DateTime?
+  createdAt            DateTime                 @default(now())
+  updatedAt            DateTime                 @updatedAt
+
+  department Department? @relation(fields: [departmentId], references: [id])
+  facility   Location?   @relation("VehicleFacility", fields: [facilityId], references: [id])
+
+  @@index([registrationNumber])
+  @@index([vehicleType])
+  @@index([ownershipType])
+  @@index([operationalStatus])
+  @@index([currentAvailability])
+  @@index([isDeleted])
+  @@index([createdAt])
+}

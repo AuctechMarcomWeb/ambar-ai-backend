@@ -1,0 +1,36 @@
+// CUSTOMER MASTER
+// partyCode auto-sequence: "PTY-0001", "PTY-0002"...
+
+enum CustomerStatus {
+  ACTIVE
+  INACTIVE
+}
+
+model Customer {
+  id              String         @id @default(uuid())
+  partyCode       String         @unique // "PTY-0001"
+  partyName       String         @unique
+  contactPerson   String?
+  mobileNumber    String
+  email           String?
+  gstNumber       String?
+  panNumber       String?
+  billingAddress  String?
+  shippingAddress String?
+  state           String?
+  city            String?
+  pincode         String?
+  status          CustomerStatus @default(ACTIVE)
+  isDeleted       Boolean        @default(false)
+  deletedAt       DateTime?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  @@index([partyName])
+  @@index([mobileNumber])
+  @@index([city])
+  @@index([state])
+  @@index([status])
+  @@index([isDeleted])
+  @@index([createdAt])
+}

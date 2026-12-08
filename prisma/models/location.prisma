@@ -1,0 +1,36 @@
+
+enum LocationStatus {
+  ACTIVE
+  INACTIVE
+}
+
+model Location {
+  id           String         @id @default(uuid())
+  locationId   String         @unique // "L001", "L002"
+  locationName String         @unique
+  locationCode String         @unique // short code e.g. "IND-01"
+  locationType String        // PLANT, WAREHOUSE, DEPOT, OFFICE...
+  city         String
+  status       LocationStatus @default(ACTIVE)
+  isDeleted    Boolean        @default(false)
+  deletedAt    DateTime?
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  // Company relation — jis company ka ye location hai
+  companyId    String
+  company      Company        @relation(fields: [companyId], references: [id])
+
+  // Is location ke saare assets + vehicles
+  assets   Asset[]
+  vehicles Vehicle[] @relation("VehicleFacility")
+
+  @@index([locationName])
+  @@index([locationCode])
+  @@index([companyId])
+  @@index([locationType])
+  @@index([city])
+  @@index([status])
+  @@index([isDeleted])
+  @@index([createdAt])
+}
