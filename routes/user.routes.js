@@ -33,7 +33,7 @@ router.get("/by-user-id/:userId", adminAccess, userController.getUserByUserId);
 
 router.get("/:id", adminAccess, userController.getUserById);
 
-router.patch("/:id", adminAccess, validate(updateUserSchema), userController.updateUser);
+router.patch("/:id",  validate(updateUserSchema), userController.updateUser);
 
 router.patch(
   "/:id/status",

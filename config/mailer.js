@@ -14,12 +14,19 @@ if (env.SMTP_HOST && env.SMTP_USER && env.SMTP_PASS) {
   transporter = nodemailer.createTransport({
     host: env.SMTP_HOST,
     port: env.SMTP_PORT,
-    secure: env.SMTP_SECURE, // true for port 465, false for 587
+    secure: env.SMTP_SECURE,
     auth: {
       user: env.SMTP_USER,
       pass: env.SMTP_PASS,
-      // SMTP credentials intentionally not logged
     },
+    // Connection pool — ek baar connect, multiple emails usi se
+    pool: true,
+    maxConnections: 3,
+    maxMessages: 100,
+    // Connection timeout
+    connectionTimeout: 10000, // 10s
+    greetingTimeout:   5000,  // 5s
+    socketTimeout:     15000, // 15s
   });
   mailerConfigured = true;
 } else {

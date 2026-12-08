@@ -190,7 +190,6 @@ export const login = asyncHandler(async (req, res) => {
 export const sendLoginOtp = asyncHandler(async (req, res) => {
   const user = await findByIdentifier(req.body.identifier);
 
-  // Enumeration se bachne ke liye same response hamesha
   if (!user || user.status !== "ACTIVE") {
     return ApiResponse.success(res, 200, "If the account exists, an OTP has been sent.", {
       challengeId: crypto.randomUUID(),
@@ -198,10 +197,15 @@ export const sendLoginOtp = asyncHandler(async (req, res) => {
   }
 
   const { otp, challengeId } = await createOtp(user.id, "LOGIN");
-  const { subject, html } = loginOtpTemplate({ name: user.name, otp, expiryMinutes: env.OTP_EXPIRY_MINUTES });
-  await sendEmail(user.email, subject, html);
 
-  return ApiResponse.success(res, 200, "If the account exists, an OTP has been sent.", { challengeId });
+  // Response turant bhejo — email background me
+  res.status(200).json({ success: true, message: "If the account exists, an OTP has been sent.", data: { challengeId } });
+
+  // Email async — await nahi — response already gaya
+  const { subject, html } = loginOtpTemplate({ name: user.name, otp, expiryMinutes: env.OTP_EXPIRY_MINUTES });
+  sendEmail(user.email, subject, html).catch((err) =>
+    console.error(`OTP email failed for ${user.email}:`, err.message)
+  );
 });
 
 export const resendLoginOtp = asyncHandler(async (req, res) => {
@@ -213,9 +217,12 @@ export const resendLoginOtp = asyncHandler(async (req, res) => {
   });
 
   const { subject, html } = loginOtpTemplate({ name: record.user.name, otp, expiryMinutes: env.OTP_EXPIRY_MINUTES });
-  await sendEmail(record.user.email, subject, html);
 
-  return ApiResponse.success(res, 200, "OTP resent successfully.", { challengeId });
+  res.status(200).json({ success: true, message: "OTP resent successfully.", data: { challengeId } });
+
+  sendEmail(record.user.email, subject, html).catch((err) =>
+    console.error(`Resend OTP email failed:`, err.message)
+  );
 });
 
 export const verifyLoginOtp = asyncHandler(async (req, res) => {
@@ -279,9 +286,12 @@ export const sendForgotPasswordOtp = asyncHandler(async (req, res) => {
 
   const { otp, challengeId } = await createOtp(user.id, "RESET_PASSWORD");
   const { subject, html } = resetPasswordOtpTemplate({ name: user.name, otp, expiryMinutes: env.OTP_EXPIRY_MINUTES });
-  await sendEmail(user.email, subject, html);
 
-  return ApiResponse.success(res, 200, "If the email is registered, an OTP has been sent.", { challengeId });
+  res.status(200).json({ success: true, message: "If the email is registered, an OTP has been sent.", data: { challengeId } });
+
+  sendEmail(user.email, subject, html).catch((err) =>
+    console.error(`Reset OTP email failed for ${user.email}:`, err.message)
+  );
 });
 
 export const resendForgotPasswordOtp = asyncHandler(async (req, res) => {
@@ -293,7 +303,12 @@ export const resendForgotPasswordOtp = asyncHandler(async (req, res) => {
   });
 
   const { subject, html } = resetPasswordOtpTemplate({ name: record.user.name, otp, expiryMinutes: env.OTP_EXPIRY_MINUTES });
-  await sendEmail(record.user.email, subject, html);
+
+  res.status(200).json({ success: true, message: "OTP resent successfully.", data: { challengeId } });
+
+  sendEmail(record.user.email, subject, html).catch((err) =>
+    console.error(`Resend forgot-password OTP email failed:`, err.message)
+  );
 
   return ApiResponse.success(res, 200, "OTP resent successfully.", { challengeId });
 });

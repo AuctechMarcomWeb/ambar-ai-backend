@@ -28,19 +28,19 @@ router.post("/login", loginRateLimit, validate(loginSchema), authController.logi
 // ── OTP login ──────────────────────────────────
 router.post(
   "/login/otp/send",
-  otpRateLimit,
+  // otpRateLimit,
   validate(sendLoginOtpSchema),
   authController.sendLoginOtp
 );
 router.post(
   "/login/otp/resend",
-  otpRateLimit,
+  // otpRateLimit,
   validate(resendOtpSchema),
   authController.resendLoginOtp
 );
 router.post(
   "/login/otp/verify",
-  loginRateLimit,
+  // loginRateLimit,
   validate(verifyLoginOtpSchema),
   authController.verifyLoginOtp
 );
@@ -48,7 +48,7 @@ router.post(
 // ── Forgot / reset password ────────────────────
 router.post(
   "/forgot-password/send-otp",
-  otpRateLimit,
+  // otpRateLimit,
   validate(sendForgotPasswordOtpSchema),
   authController.sendForgotPasswordOtp
 );
