@@ -24,11 +24,11 @@ export const generalRateLimit = rateLimit({
 });
 
 /**
- * Login rate limit: 10 attempts per 15 minutes per IP.
+ * Login rate limit: 50 attempts per 15 minutes per IP (dev-friendly).
  */
 export const loginRateLimit = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 10,
+  max: 50,
   standardHeaders: true,
   legacyHeaders: false,
   handler: (req, res) => {

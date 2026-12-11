@@ -1,0 +1,118 @@
+/**
+ * Trip Routes — /api/v1/trips
+ *
+ * Role-based endpoints:
+ *   DRIVER_TRANSPORTER : arrivedAtFactory, driverStatus, addExpense, getMyActiveTrip
+ *   GATE               : gateIn, gateOut
+ *   TRANSPORT_MANAGER  : acknowledgeDelay, assignToDispatch
+ *   DISPATCH           : startLoading, loadingComplete
+ *   HOD/EMPLOYEE/ADMIN : generateBill (account role)
+ *   SUPERADMIN/ADMIN   : getTrips (all), getTripById
+ */
+
+import { Router } from "express";
+import * as tripController from "../controllers/trip.controller.js";
+import { authenticate } from "../middleware/auth.middleware.js";
+import { authorizeRoles } from "../middleware/role.middleware.js";
+import { validate } from "../middleware/validate.middleware.js";
+import {
+  arrivedAtFactorySchema,
+  gateInSchema,
+  acknowledgeDelaySchema,
+  assignToDispatchSchema,
+  loadingCompleteSchema,
+  generateBillSchema,
+  gateOutSchema,
+  driverStatusSchema,
+  addExpenseSchema,
+  getTripQuerySchema,
+} from "../validators/trip.validator.js";
+
+const router = Router();
+router.use(authenticate);
+
+// ── Driver endpoints
+router.post(
+  "/arrived-at-factory",
+  authorizeRoles("DRIVER_TRANSPORTER"),
+  validate(arrivedAtFactorySchema),
+  tripController.arrivedAtFactory
+);
+
+router.post(
+  "/driver-status",
+  authorizeRoles("DRIVER_TRANSPORTER"),
+  validate(driverStatusSchema),
+  tripController.updateDriverStatus
+);
+
+router.post(
+  "/add-expense",
+  authorizeRoles("DRIVER_TRANSPORTER"),
+  validate(addExpenseSchema),
+  tripController.addExpense
+);
+
+router.get(
+  "/my-active-trip",
+  authorizeRoles("DRIVER_TRANSPORTER"),
+  tripController.getMyActiveTrip
+);
+
+// ── Gate Man endpoints
+router.post(
+  "/gate-in",
+  authorizeRoles("GATE", "SUPERADMIN", "ADMIN"),
+  validate(gateInSchema),
+  tripController.gateIn
+);
+
+router.post(
+  "/gate-out",
+  authorizeRoles("GATE", "SUPERADMIN", "ADMIN"),
+  validate(gateOutSchema),
+  tripController.gateOut
+);
+
+// ── Transport Manager endpoints
+router.post(
+  "/acknowledge-delay",
+  authorizeRoles("TRANSPORT_MANAGER", "SUPERADMIN", "ADMIN"),
+  validate(acknowledgeDelaySchema),
+  tripController.acknowledgeDelay
+);
+
+router.post(
+  "/assign-to-dispatch",
+  authorizeRoles("TRANSPORT_MANAGER", "SUPERADMIN", "ADMIN"),
+  validate(assignToDispatchSchema),
+  tripController.assignToDispatch
+);
+
+// ── Dispatch Manager endpoints
+router.post(
+  "/start-loading",
+  authorizeRoles("DISPATCH", "SUPERADMIN", "ADMIN"),
+  tripController.startLoading
+);
+
+router.post(
+  "/loading-complete",
+  authorizeRoles("DISPATCH", "SUPERADMIN", "ADMIN"),
+  validate(loadingCompleteSchema),
+  tripController.loadingComplete
+);
+
+// ── Account (Bill generation)
+router.post(
+  "/generate-bill",
+  authorizeRoles("HOD", "ADMIN", "SUPERADMIN", "EMPLOYEE"),
+  validate(generateBillSchema),
+  tripController.generateBill
+);
+
+
+router.get("/", validate(getTripQuerySchema, "query"), tripController.getTrips);
+router.get("/:id", tripController.getTripById);
+
+export default router;

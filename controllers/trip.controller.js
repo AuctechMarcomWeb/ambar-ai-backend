@@ -1,0 +1,568 @@
+/**
+ * Trip Controller — Full factory-to-customer flow.
+ *
+ * Status progression:
+ * ARRIVED_AT_FACTORY → GATE_IN_COMPLETE → TRIP_ASSIGNED →
+ * LOADING_COMPLETE → BILL_GENERATED → GATE_OUT_COMPLETE →
+ * IN_TRANSIT → ARRIVED_AT_CUSTOMER → UNLOADING_COMPLETE →
+ * RETURN_TO_FACTORY → TRIP_COMPLETE
+ *
+ * Each action:
+ *  1. Updates Trip fields
+ *  2. Creates a TripLog entry (audit trail)
+ *  3. Returns updated trip + logs
+ */
+
+import { randomUUID } from "crypto";
+import prisma from "../config/db.js";
+import { ApiError } from "../utils/ApiError.js";
+import { ApiResponse } from "../utils/ApiResponse.js";
+import { asyncHandler } from "../utils/asyncHandler.js";
+import { parsePagination, buildPaginationMeta } from "../utils/pagination.js";
+import { nextTripNumber } from "../utils/generateTripNumber.js";
+
+// ── Trip with populated fields
+const TRIP_INCLUDE = {
+  logs:     { orderBy: { performedAt: "asc" } },
+  expenses: { orderBy: { expenseDate:  "asc" } },
+};
+
+// ── Add log helper
+async function addLog(tx, tripId, action, performedBy, note = null, photoUrl = null, metadata = null) {
+  return tx.tripLog.create({
+    data: {
+      id: randomUUID(),
+      tripId,
+      action,
+      performedBy,
+      note,
+      photoUrl,
+      metadata: metadata ? JSON.stringify(metadata) : null,
+    },
+  });
+}
+
+// ── Populate user info for logs
+async function populateTrip(trip) {
+  if (!trip) return null;
+
+  const userIds = [
+    trip.driverId, trip.gateInBy, trip.assignedBy,
+    trip.dispatchManagerId, trip.loadingBy, trip.billGeneratedBy,
+    trip.gateOutBy, trip.createdBy,
+    // Log performers
+    ...((trip.logs || []).map((l) => l.performedBy)),
+  ].filter(Boolean);
+
+  const uniqueIds = [...new Set(userIds)];
+  const users = uniqueIds.length
+    ? await prisma.user.findMany({
+        where: { id: { in: uniqueIds } },
+        select: { id: true, userId: true, empId: true, name: true, roles: true },
+      })
+    : [];
+
+  const userMap = Object.fromEntries(users.map((u) => [u.id, u]));
+
+  // Vehicle info
+  const vehicle = trip.vehicleId
+    ? await prisma.vehicle.findUnique({
+        where: { id: trip.vehicleId },
+        select: { id: true, vehicleId: true, registrationNumber: true, vehicleType: true, make: true },
+      })
+    : null;
+
+  // Company, Customer
+  const [company, customer] = await Promise.all([
+    trip.companyId  ? prisma.company.findUnique({ where: { id: trip.companyId },  select: { id: true, companyId: true, companyName: true } }) : null,
+    trip.customerId ? prisma.customer.findUnique({ where: { id: trip.customerId }, select: { id: true, partyCode: true, partyName: true, mobileNumber: true } }) : null,
+  ]);
+
+  return {
+    ...trip,
+    vehicle,
+    company,
+    customer,
+    driver:          userMap[trip.driverId]          || null,
+    gateInUser:      userMap[trip.gateInBy]          || null,
+    assignedByUser:  userMap[trip.assignedBy]        || null,
+    dispatchManager: userMap[trip.dispatchManagerId] || null,
+    loadingByUser:   userMap[trip.loadingBy]         || null,
+    billGeneratedByUser: userMap[trip.billGeneratedBy] || null,
+    gateOutByUser:   userMap[trip.gateOutBy]         || null,
+    // Enrich logs with performer names
+    logs: (trip.logs || []).map((log) => ({
+      ...log,
+      performer: userMap[log.performedBy] || { id: log.performedBy, name: "Unknown" },
+    })),
+  };
+}
+
+
+export const arrivedAtFactory = asyncHandler(async (req, res) => {
+  const driverId = req.user.id;
+  const { vehicleId, arrivedAtFactoryPhoto, note } = req.body;
+
+  // Vehicle exists check
+  const vehicle = await prisma.vehicle.findUnique({ where: { id: vehicleId } });
+  if (!vehicle || vehicle.isDeleted) throw new ApiError(404, "Vehicle not found.");
+
+  // Check no open trip for this driver
+  const openTrip = await prisma.trip.findFirst({
+    where: {
+      driverId,
+      status: { notIn: ["TRIP_COMPLETE", "CANCELLED"] },
+    },
+  });
+  if (openTrip) {
+    throw new ApiError(409, `You have an active trip: ${openTrip.tripNumber}. Complete it before starting a new one.`);
+  }
+
+  const tripNumber = await nextTripNumber();
+
+  const trip = await prisma.$transaction(async (tx) => {
+    const t = await tx.trip.create({
+      data: {
+        id: randomUUID(),
+        tripNumber,
+        vehicleId,
+        driverId,
+        vehicleRegNo:          vehicle.registrationNumber,
+        arrivedAtFactoryAt:    new Date(),
+        arrivedAtFactoryPhoto,
+        status:                "ARRIVED_AT_FACTORY",
+        createdBy:             driverId,
+        updatedAt:             new Date(),
+      },
+    });
+
+    await addLog(tx, t.id, "ARRIVED_AT_FACTORY", driverId, note, arrivedAtFactoryPhoto, {
+      vehicleRegNo: vehicle.registrationNumber,
+    });
+
+    return t;
+  });
+
+  const populated = await populateTrip({ ...trip, logs: [], expenses: [] });
+  return ApiResponse.success(res, 201, `Trip ${tripNumber} started. Waiting for Gate-In.`, populated);
+});
+
+
+export const gateIn = asyncHandler(async (req, res) => {
+  const gateUserId = req.user.id;
+  const { tripId, companyId, customerId, movementCategory, gateInPhoto, note } = req.body;
+
+  const trip = await prisma.trip.findUnique({ where: { id: tripId } });
+  if (!trip) throw new ApiError(404, "Trip not found.");
+  if (trip.status !== "ARRIVED_AT_FACTORY") {
+    throw new ApiError(400, `Cannot Gate-In. Current status: ${trip.status}`);
+  }
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const t = await tx.trip.update({
+      where: { id: tripId },
+      data: {
+        companyId,
+        customerId,
+        movementCategory,
+        gateInBy:    gateUserId,
+        gateInAt:    new Date(),
+        gateInPhoto,
+        status:      "GATE_IN_COMPLETE",
+        updatedAt:   new Date(),
+      },
+    });
+
+    await addLog(tx, tripId, "GATE_IN", gateUserId, note, gateInPhoto, {
+      companyId, customerId, movementCategory,
+    });
+
+    return t;
+  });
+
+  const populated = await populateTrip({ ...updated, logs: [], expenses: [] });
+  return ApiResponse.success(res, 200, "Gate-In complete. Trip now visible to Transport Manager.", populated);
+});
+
+
+
+export const acknowledgeDelay = asyncHandler(async (req, res) => {
+  const userId = req.user.id;
+  const { tripId, delayReason } = req.body;
+
+  const trip = await prisma.trip.findUnique({ where: { id: tripId } });
+  if (!trip) throw new ApiError(404, "Trip not found.");
+  if (!["GATE_IN_COMPLETE", "TRIP_ASSIGNED"].includes(trip.status)) {
+    throw new ApiError(400, `Cannot acknowledge delay at status: ${trip.status}`);
+  }
+
+  await prisma.$transaction(async (tx) => {
+    await tx.trip.update({
+      where: { id: tripId },
+      data: {
+        delayReason,
+        delayAcknowledgedBy: userId,
+        delayAcknowledgedAt: new Date(),
+        updatedAt:           new Date(),
+      },
+    });
+    await addLog(tx, tripId, "ACKNOWLEDGE_DELAY", userId, delayReason);
+  });
+
+  return ApiResponse.success(res, 200, "Delay acknowledged.", null);
+});
+
+
+
+export const assignToDispatch = asyncHandler(async (req, res) => {
+  const userId = req.user.id;
+  const {
+    tripId, deliveryLocation, dispatchManagerId,
+    materialDescription, quantity, unit, assignRemark,
+  } = req.body;
+
+  const trip = await prisma.trip.findUnique({ where: { id: tripId } });
+  if (!trip) throw new ApiError(404, "Trip not found.");
+  if (trip.status !== "GATE_IN_COMPLETE") {
+    throw new ApiError(400, `Cannot assign. Current status: ${trip.status}`);
+  }
+
+  // Validate dispatch manager role
+  const dispatcher = await prisma.user.findFirst({
+    where: { id: dispatchManagerId, roles: { has: "DISPATCH" } },
+    select: { id: true, name: true },
+  });
+  if (!dispatcher) throw new ApiError(404, "Dispatch manager not found or doesn't have DISPATCH role.");
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const t = await tx.trip.update({
+      where: { id: tripId },
+      data: {
+        assignedBy:          userId,
+        assignedAt:          new Date(),
+        deliveryLocation,
+        dispatchManagerId,
+        materialDescription,
+        quantity,
+        unit,
+        assignRemark,
+        status:              "TRIP_ASSIGNED",
+        updatedAt:           new Date(),
+      },
+    });
+
+    await addLog(tx, tripId, "TRIP_ASSIGNED", userId, assignRemark, null, {
+      dispatchManagerId, dispatchManagerName: dispatcher.name,
+      materialDescription, quantity, unit, deliveryLocation,
+    });
+
+    return t;
+  });
+
+  const populated = await populateTrip({ ...updated, logs: [], expenses: [] });
+  return ApiResponse.success(res, 200, "Trip assigned to Dispatch Manager.", populated);
+});
+
+
+export const startLoading = asyncHandler(async (req, res) => {
+  const userId = req.user.id;
+  const { tripId } = req.body;
+
+  const trip = await prisma.trip.findUnique({ where: { id: tripId } });
+  if (!trip) throw new ApiError(404, "Trip not found.");
+  if (trip.dispatchManagerId !== userId) throw new ApiError(403, "This trip is not assigned to you.");
+  if (trip.status !== "TRIP_ASSIGNED") throw new ApiError(400, `Cannot start loading at status: ${trip.status}`);
+
+  await prisma.$transaction(async (tx) => {
+    await tx.trip.update({ where: { id: tripId }, data: { updatedAt: new Date() } });
+    await addLog(tx, tripId, "LOADING_STARTED", userId, "Loading started");
+  });
+
+  return ApiResponse.success(res, 200, "Loading started.", null);
+});
+
+
+export const loadingComplete = asyncHandler(async (req, res) => {
+  const userId = req.user.id;
+  const { tripId, actualMaterial, actualQuantity, unit, loadingPhoto, loadingRemark } = req.body;
+
+  const trip = await prisma.trip.findUnique({ where: { id: tripId } });
+  if (!trip) throw new ApiError(404, "Trip not found.");
+  if (trip.dispatchManagerId !== userId) throw new ApiError(403, "This trip is not assigned to you.");
+  if (trip.status !== "TRIP_ASSIGNED") throw new ApiError(400, `Cannot complete loading at status: ${trip.status}`);
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const t = await tx.trip.update({
+      where: { id: tripId },
+      data: {
+        actualMaterial,
+        actualQuantity,
+        unit,
+        loadingPhoto,
+        loadingRemark,
+        loadingBy:  userId,
+        loadingAt:  new Date(),
+        status:     "LOADING_COMPLETE",
+        updatedAt:  new Date(),
+      },
+    });
+
+    await addLog(tx, tripId, "LOADING_COMPLETE", userId, loadingRemark, loadingPhoto, {
+      actualMaterial, actualQuantity, unit,
+    });
+
+    return t;
+  });
+
+  const populated = await populateTrip({ ...updated, logs: [], expenses: [] });
+  return ApiResponse.success(res, 200, "Loading complete. Waiting for Bill generation.", populated);
+});
+
+
+export const generateBill = asyncHandler(async (req, res) => {
+  const userId = req.user.id;
+  const { tripId, billNumber, billPhoto, billRemark } = req.body;
+
+  const trip = await prisma.trip.findUnique({ where: { id: tripId } });
+  if (!trip) throw new ApiError(404, "Trip not found.");
+  if (trip.status !== "LOADING_COMPLETE") throw new ApiError(400, `Cannot generate bill at status: ${trip.status}`);
+
+  // Bill number unique check
+  if (billNumber) {
+    const existing = await prisma.trip.findFirst({ where: { billNumber }, select: { id: true } });
+    if (existing && existing.id !== tripId) throw new ApiError(409, `Bill number ${billNumber} already exists.`);
+  }
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const t = await tx.trip.update({
+      where: { id: tripId },
+      data: {
+        billNumber,
+        billPhoto,
+        billRemark,
+        billGeneratedBy: userId,
+        billGeneratedAt: new Date(),
+        status:          "BILL_GENERATED",
+        updatedAt:       new Date(),
+      },
+    });
+
+    await addLog(tx, tripId, "BILL_GENERATED", userId, billRemark, billPhoto, { billNumber });
+
+    return t;
+  });
+
+  const populated = await populateTrip({ ...updated, logs: [], expenses: [] });
+  return ApiResponse.success(res, 200, "Bill generated. Ready for Gate-Out.", populated);
+});
+
+
+export const gateOut = asyncHandler(async (req, res) => {
+  const userId = req.user.id;
+  const { tripId, note } = req.body;
+
+  const trip = await prisma.trip.findUnique({ where: { id: tripId } });
+  if (!trip) throw new ApiError(404, "Trip not found.");
+  if (trip.status !== "BILL_GENERATED") throw new ApiError(400, `Cannot Gate-Out. Bill must be generated first. Status: ${trip.status}`);
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const t = await tx.trip.update({
+      where: { id: tripId },
+      data: {
+        gateOutBy:  userId,
+        gateOutAt:  new Date(),
+        status:     "GATE_OUT_COMPLETE",
+        updatedAt:  new Date(),
+      },
+    });
+
+    await addLog(tx, tripId, "GATE_OUT", userId, note || `Gate-Out: Bill ${trip.billNumber}`);
+
+    return t;
+  });
+
+  const populated = await populateTrip({ ...updated, logs: [], expenses: [] });
+  return ApiResponse.success(res, 200, "Gate-Out complete. Driver is now In Transit.", populated);
+});
+
+
+export const updateDriverStatus = asyncHandler(async (req, res) => {
+  const driverId = req.user.id;
+  const { tripId, action, photo, note } = req.body;
+
+  const trip = await prisma.trip.findUnique({ where: { id: tripId } });
+  if (!trip) throw new ApiError(404, "Trip not found.");
+  if (trip.driverId !== driverId) throw new ApiError(403, "This trip is not yours.");
+
+  // Status transition map
+  const transitions = {
+    IN_TRANSIT:            { from: "GATE_OUT_COMPLETE",    to: "IN_TRANSIT",           logAction: "IN_TRANSIT" },
+    ARRIVED_AT_CUSTOMER:   { from: "IN_TRANSIT",           to: "ARRIVED_AT_CUSTOMER",  logAction: "ARRIVED_AT_CUSTOMER" },
+    UNLOADING_COMPLETE:    { from: "ARRIVED_AT_CUSTOMER",  to: "UNLOADING_COMPLETE",   logAction: "UNLOADING_COMPLETE",  photoRequired: true },
+    RETURN_TO_FACTORY:     { from: "UNLOADING_COMPLETE",   to: "RETURN_TO_FACTORY",    logAction: "RETURN_TO_FACTORY" },
+    ARRIVED_AT_FACTORY_FINAL: { from: "RETURN_TO_FACTORY", to: "TRIP_COMPLETE",        logAction: "TRIP_COMPLETE" },
+  };
+
+  const transition = transitions[action];
+  if (!transition) throw new ApiError(400, "Invalid action.");
+  if (trip.status !== transition.from) {
+    throw new ApiError(400, `Cannot perform "${action}" at status: ${trip.status}. Expected: ${transition.from}`);
+  }
+  if (transition.photoRequired && !photo) throw new ApiError(400, "Photo is required for this action.");
+
+  // Data to update per action
+  const dataMap = {
+    IN_TRANSIT:            { inTransitAt: new Date() },
+    ARRIVED_AT_CUSTOMER:   { arrivedAtCustomerAt: new Date() },
+    UNLOADING_COMPLETE:    { unloadingAt: new Date(), unloadingPhoto: photo, unloadingRemark: note },
+    RETURN_TO_FACTORY:     { returnToFactoryAt: new Date() },
+    ARRIVED_AT_FACTORY_FINAL: { tripCompleteAt: new Date() },
+  };
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const t = await tx.trip.update({
+      where: { id: tripId },
+      data: {
+        ...dataMap[action],
+        status:    transition.to,
+        updatedAt: new Date(),
+      },
+    });
+
+    await addLog(tx, tripId, transition.logAction, driverId, note, photo);
+
+    return t;
+  });
+
+  const populated = await populateTrip({ ...updated, logs: [], expenses: [] });
+  return ApiResponse.success(res, 200, `Status updated to ${transition.to}.`, populated);
+});
+
+
+export const addExpense = asyncHandler(async (req, res) => {
+  const driverId = req.user.id;
+  const { tripId, amount, description, expenseDate, receiptPhoto } = req.body;
+
+  const trip = await prisma.trip.findUnique({ where: { id: tripId } });
+  if (!trip) throw new ApiError(404, "Trip not found.");
+  if (trip.driverId !== driverId) throw new ApiError(403, "This trip is not yours.");
+  if (["TRIP_COMPLETE", "CANCELLED"].includes(trip.status)) {
+    throw new ApiError(400, "Cannot add expense to a completed/cancelled trip.");
+  }
+
+  const expense = await prisma.$transaction(async (tx) => {
+    const e = await tx.tripExpense.create({
+      data: {
+        id: randomUUID(),
+        tripId,
+        addedBy:     driverId,
+        amount,
+        description,
+        expenseDate: new Date(expenseDate),
+        receiptPhoto: receiptPhoto || null,
+      },
+    });
+
+    await addLog(tx, tripId, "EXPENSE_ADDED", driverId, description, receiptPhoto, {
+      amount, description, expenseDate,
+    });
+
+    return e;
+  });
+
+  return ApiResponse.success(res, 201, "Expense added.", expense);
+});
+
+
+export const getTrips = asyncHandler(async (req, res) => {
+  const userId = req.user.id;
+  const userRoles = req.user.roles;
+
+  const {
+    status, movementCategory, driverId, dispatchManagerId,
+    companyId, customerId, startDate, endDate,
+    sortBy = "createdAt", sortOrder = "desc",
+  } = req.query;
+
+  const { page, limit, skip, isPagination } = parsePagination(req.query);
+  const ALLOWED_SORT = ["createdAt", "updatedAt", "tripNumber", "status", "gateInAt"];
+  const safeSortBy = ALLOWED_SORT.includes(sortBy) ? sortBy : "createdAt";
+
+  const where = {};
+
+  // Role-based filtering
+  if (userRoles.includes("DRIVER_TRANSPORTER")) {
+    where.driverId = userId; // Driver sees only their trips
+  } else if (userRoles.includes("DISPATCH")) {
+    where.dispatchManagerId = userId; // Dispatch sees assigned trips
+  } else if (userRoles.includes("GATE")) {
+    // Gate sees trips awaiting gate-in or gate-out
+    where.status = { in: ["ARRIVED_AT_FACTORY", "BILL_GENERATED"] };
+  }
+  // TRANSPORT_MANAGER, ADMIN, SUPERADMIN see all
+
+  // Apply additional filters
+  if (status)             where.status             = status;
+  if (movementCategory)   where.movementCategory   = movementCategory;
+  if (driverId)           where.driverId           = driverId;
+  if (dispatchManagerId)  where.dispatchManagerId  = dispatchManagerId;
+  if (companyId)          where.companyId          = companyId;
+  if (customerId)         where.customerId         = customerId;
+  if (startDate || endDate) {
+    where.createdAt = {
+      ...(startDate && { gte: new Date(startDate) }),
+      ...(endDate   && { lte: new Date(endDate) }),
+    };
+  }
+
+  const [total, trips] = await Promise.all([
+    prisma.trip.count({ where }),
+    prisma.trip.findMany({
+      where,
+      orderBy: { [safeSortBy]: sortOrder },
+      ...(isPagination ? { skip, take: limit } : {}),
+    }),
+  ]);
+
+  // Lightweight populate (no full relation loading for list)
+  const populated = await Promise.all(trips.map(populateTrip));
+
+  return ApiResponse.success(res, 200, "Trips fetched successfully.", populated, {
+    pagination: buildPaginationMeta({ isPagination, totalRecords: total, page, limit }),
+  });
+});
+
+
+export const getTripById = asyncHandler(async (req, res) => {
+  const trip = await prisma.trip.findUnique({
+    where: { id: req.params.id },
+    include: {
+      logs:     { orderBy: { performedAt: "asc" } },
+      expenses: { orderBy: { expenseDate:  "asc" } },
+    },
+  });
+  if (!trip) throw new ApiError(404, "Trip not found.");
+
+  const populated = await populateTrip(trip);
+  return ApiResponse.success(res, 200, "Trip fetched.", populated);
+});
+
+
+export const getMyActiveTrip = asyncHandler(async (req, res) => {
+  const trip = await prisma.trip.findFirst({
+    where: {
+      driverId: req.user.id,
+      status: { notIn: ["TRIP_COMPLETE", "CANCELLED"] },
+    },
+    include: {
+      logs:     { orderBy: { performedAt: "asc" } },
+      expenses: { orderBy: { expenseDate:  "asc" } },
+    },
+    orderBy: { createdAt: "desc" },
+  });
+
+  if (!trip) return ApiResponse.success(res, 200, "No active trip.", null);
+
+  const populated = await populateTrip(trip);
+  return ApiResponse.success(res, 200, "Active trip.", populated);
+});

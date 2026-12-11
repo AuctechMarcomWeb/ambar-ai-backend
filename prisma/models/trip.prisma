@@ -1,0 +1,176 @@
+// TRIP / GATE ENTRY MODULE
+// Complete factory-to-customer transport flow
+
+// ─────────────────────────────────────────────
+// ENUMS
+// ─────────────────────────────────────────────
+
+enum TripStatus {
+  ARRIVED_AT_FACTORY       // Driver ne factory pe arrive mark kiya
+  GATE_IN_COMPLETE         // Gate-man ne gate-in kiya
+  TRIP_ASSIGNED            // Transport manager ne dispatch ko assign kiya
+  LOADING_COMPLETE         // Dispatch ne loading complete kiya
+  BILL_GENERATED           // Account ne bill generate kiya
+  GATE_OUT_COMPLETE        // Gate-man ne gate-out kiya
+  IN_TRANSIT               // Driver raste me hai
+  ARRIVED_AT_CUSTOMER      // Driver customer ke yahan pahuncha
+  UNLOADING_COMPLETE       // Unloading ho gayi
+  RETURN_TO_FACTORY        // Driver wapas aa raha hai
+  TRIP_COMPLETE            // Trip poori ho gayi
+  CANCELLED                // Cancel kar diya
+}
+
+enum MovementCategory {
+  INLOADING
+  OUTLOADING
+}
+
+enum TripLogAction {
+  ARRIVED_AT_FACTORY
+  GATE_IN
+  TRIP_ASSIGNED
+  ACKNOWLEDGE_DELAY
+  LOADING_STARTED
+  LOADING_COMPLETE
+  BILL_GENERATED
+  GATE_OUT
+  IN_TRANSIT
+  ARRIVED_AT_CUSTOMER
+  UNLOADING_COMPLETE
+  RETURN_TO_FACTORY
+  TRIP_COMPLETE
+  EXPENSE_ADDED
+  CANCELLED
+}
+
+// ─────────────────────────────────────────────
+// TRIP MODEL
+// ─────────────────────────────────────────────
+
+model Trip {
+  id               String             @id @default(uuid())
+  tripNumber       String             @unique  // TRP-0001
+
+  // ── Vehicle & Driver
+  vehicleId        String             // FK → Vehicle.id
+  driverId         String             // FK → User.id (DRIVER_TRANSPORTER)
+  vehicleRegNo     String             // denormalized for quick access
+
+  // ── Gate Entry
+  companyId        String?            // FK → Company.id
+  customerId       String?            // FK → Customer.id
+  movementCategory MovementCategory?
+  gateInBy         String?            // FK → User.id (GATE role)
+  gateInAt         DateTime?
+  gateInPhoto      String?
+
+  // ── Assignment (Transport Manager)
+  assignedBy       String?            // FK → User.id (TRANSPORT_MANAGER)
+  assignedAt       DateTime?
+  deliveryLocation String?
+  dispatchManagerId String?           // FK → User.id (DISPATCH role)
+
+  // ── Material Details
+  materialDescription String?
+  quantity            Float?
+  unit                String?         // KG, TON, BAGS, PIECES
+  assignRemark        String?
+
+  // ── Loading (Dispatch Manager)
+  actualMaterial   String?
+  actualQuantity   Float?
+  loadingPhoto     String?
+  loadingRemark    String?
+  loadingBy        String?            // FK → User.id (DISPATCH)
+  loadingAt        DateTime?
+
+  // ── Bill (Account)
+  billNumber       String?
+  billPhoto        String?
+  billRemark       String?
+  billGeneratedBy  String?            // FK → User.id
+  billGeneratedAt  DateTime?
+
+  // ── Gate Out
+  gateOutBy        String?            // FK → User.id (GATE)
+  gateOutAt        DateTime?
+
+  // ── Driver Journey
+  inTransitAt        DateTime?
+  arrivedAtCustomerAt DateTime?
+  unloadingPhoto     String?
+  unloadingRemark    String?
+  unloadingAt        DateTime?
+  returnToFactoryAt  DateTime?
+  tripCompleteAt     DateTime?
+
+  // ── Delay
+  delayReason      String?
+  delayAcknowledgedBy String?
+  delayAcknowledgedAt DateTime?
+
+  // ── Arrived at factory (Driver)
+  arrivedAtFactoryAt   DateTime?
+  arrivedAtFactoryPhoto String?
+
+  // ── Meta
+  status           TripStatus  @default(ARRIVED_AT_FACTORY)
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+  createdBy        String      // FK → User.id (driver)
+
+  // Relations
+  logs             TripLog[]
+  expenses         TripExpense[]
+
+  @@index([tripNumber])
+  @@index([vehicleId])
+  @@index([driverId])
+  @@index([status])
+  @@index([movementCategory])
+  @@index([companyId])
+  @@index([customerId])
+  @@index([dispatchManagerId])
+  @@index([createdAt])
+}
+
+// ─────────────────────────────────────────────
+// TRIP LOG (audit trail)
+// ─────────────────────────────────────────────
+
+model TripLog {
+  id          String        @id @default(uuid())
+  tripId      String
+  action      TripLogAction
+  performedBy String        // FK → User.id
+  performedAt DateTime      @default(now())
+  note        String?
+  photoUrl    String?
+  metadata    String?       // JSON string for extra data
+
+  trip Trip @relation(fields: [tripId], references: [id], onDelete: Cascade)
+
+  @@index([tripId])
+  @@index([action])
+  @@index([performedAt])
+}
+
+// ─────────────────────────────────────────────
+// TRIP EXPENSE (driver adds on the way)
+// ─────────────────────────────────────────────
+
+model TripExpense {
+  id          String   @id @default(uuid())
+  tripId      String
+  addedBy     String   // FK → User.id (driver)
+  amount      Float
+  description String
+  expenseDate DateTime
+  receiptPhoto String?
+  createdAt   DateTime @default(now())
+
+  trip Trip @relation(fields: [tripId], references: [id], onDelete: Cascade)
+
+  @@index([tripId])
+  @@index([addedBy])
+}

@@ -26,13 +26,24 @@ model User {
 
   otps Otp[]
 
-  // ── Driver-specific fields (only populated when roles includes DRIVER_TRANSPORTER) ──
-  drivingLicenceNumber String?
-  licenceExpiryDate    DateTime?
-  identificationDetails String?  // Aadhaar / Voter ID
-  transporter          String?   // transporter name (optional)
-  assignedVehicle      String?   // vehicle reg number (optional)
-  driverDocuments      String?   // comma-separated file names
+  // ── Driver-specific fields
+  drivingLicenceNumber  String?
+  licenceExpiryDate     DateTime?
+  identificationDetails String?
+  transporter           String?
+  assignedVehicle       String?
+  driverDocuments       String?
+
+  // ── Employee-specific fields (populated for non-DRIVER_TRANSPORTER roles)
+  empId                      String?   // "EMP-0001" — employee public ID
+  departmentId               String?   // FK → Department
+  designationId              String?   // FK → Designation
+  reportingSeniorId          String?   // FK → User (self-ref)
+  facilityId                 String?   // FK → Location
+  dateOfJoining              DateTime?
+  address                    String?
+  operationalResponsibilities String?
+  profilePhoto               String?   // URL or file name
 
   @@index([email])
   @@index([phone])

@@ -1,0 +1,96 @@
+import { z } from "zod";
+
+const dateOrNull = z.string().optional().nullable().transform((v) => v ? new Date(v) : null);
+
+// 1. Driver: Arrived at Factory
+export const arrivedAtFactorySchema = z.object({
+  vehicleId:            z.string().uuid("vehicleId required"),
+  arrivedAtFactoryPhoto: z.string().url("Photo URL required"),
+  note:                 z.string().trim().max(500).optional().nullable(),
+});
+
+// 2. Gate Man: Gate In
+export const gateInSchema = z.object({
+  tripId:           z.string().uuid(),
+  companyId:        z.string().uuid("Company required"),
+  customerId:       z.string().uuid("Customer required"),
+  movementCategory: z.enum(["INLOADING", "OUTLOADING"]),
+  gateInPhoto:      z.string().url("Gate-in photo required"),
+  note:             z.string().trim().max(500).optional().nullable(),
+});
+
+// 3. Transport Manager: Acknowledge Delay
+export const acknowledgeDelaySchema = z.object({
+  tripId:      z.string().uuid(),
+  delayReason: z.string().trim().min(5, "Please provide a reason for delay"),
+});
+
+// 4. Transport Manager: Assign to Dispatch
+export const assignToDispatchSchema = z.object({
+  tripId:            z.string().uuid(),
+  customerId:        z.string().uuid().optional(),           // already set at gate-in
+  deliveryLocation:  z.string().trim().min(2, "Delivery location required"),
+  dispatchManagerId: z.string().uuid("Dispatch manager required"),
+  materialDescription: z.string().trim().min(1, "Material description required"),
+  quantity:          z.number().min(0.01, "Quantity required"),
+  unit:              z.string().trim().min(1, "Unit required"),
+  assignRemark:      z.string().trim().max(500).optional().nullable(),
+});
+
+// 5. Dispatch Manager: Loading Complete
+export const loadingCompleteSchema = z.object({
+  tripId:         z.string().uuid(),
+  actualMaterial: z.string().trim().min(1, "Material description required"),
+  actualQuantity: z.number().min(0.01, "Quantity required"),
+  unit:           z.string().trim().min(1, "Unit required"),
+  loadingPhoto:   z.string().url("Loading photo required"),
+  loadingRemark:  z.string().trim().max(500).optional().nullable(),
+});
+
+// 6. Account: Generate Bill
+export const generateBillSchema = z.object({
+  tripId:     z.string().uuid(),
+  billNumber: z.string().trim().min(1, "Bill number required"),
+  billPhoto:  z.string().url("Bill photo / invoice required"),
+  billRemark: z.string().trim().max(500).optional().nullable(),
+});
+
+// 7. Gate Man: Gate Out
+export const gateOutSchema = z.object({
+  tripId: z.string().uuid(),
+  note:   z.string().trim().max(500).optional().nullable(),
+});
+
+// 8. Driver: Status updates (In Transit / Arrived at Customer / Unloading / Return / Trip Complete)
+export const driverStatusSchema = z.object({
+  tripId:  z.string().uuid(),
+  action:  z.enum(["IN_TRANSIT", "ARRIVED_AT_CUSTOMER", "UNLOADING_COMPLETE", "RETURN_TO_FACTORY", "ARRIVED_AT_FACTORY_FINAL"]),
+  photo:   z.string().url().optional().nullable(),
+  note:    z.string().trim().max(500).optional().nullable(),
+});
+
+// 9. Driver: Add Expense
+export const addExpenseSchema = z.object({
+  tripId:       z.string().uuid(),
+  amount:       z.number().min(0.01, "Amount required"),
+  description:  z.string().trim().min(1, "Description required"),
+  expenseDate:  z.string().transform((v) => new Date(v)),
+  receiptPhoto: z.string().url().optional().nullable(),
+});
+
+// 10. Query
+export const getTripQuerySchema = z.object({
+  page:             z.string().optional(),
+  limit:            z.string().optional(),
+  isPagination:     z.enum(["true", "false"]).optional(),
+  status:           z.string().optional(),
+  movementCategory: z.enum(["INLOADING", "OUTLOADING"]).optional(),
+  driverId:         z.string().optional(),
+  dispatchManagerId:z.string().optional(),
+  companyId:        z.string().optional(),
+  customerId:       z.string().optional(),
+  startDate:        z.string().optional(),
+  endDate:          z.string().optional(),
+  sortBy:           z.string().optional(),
+  sortOrder:        z.enum(["asc", "desc"]).optional(),
+});

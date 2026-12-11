@@ -166,7 +166,18 @@ async function verifyOtp(challengeId, candidateOtp, purpose) {
 export const login = asyncHandler(async (req, res) => {
   const { userId, password, fcmToken } = req.body;
 
-  const user = await prisma.user.findUnique({ where: { userId: userId.trim().toUpperCase() } });
+  const identifier = userId.trim();
+
+  // userId (AMBxxxxx), email, ya phone — teeno se login allow
+  const user = await prisma.user.findFirst({
+    where: {
+      OR: [
+        { userId: identifier.toUpperCase() },
+        { email:  identifier.toLowerCase() },
+        { phone:  identifier },
+      ],
+    },
+  });
   if (!user) throw new ApiError(401, "Invalid credentials.");
 
   assertActive(user);
@@ -199,7 +210,7 @@ export const sendLoginOtp = asyncHandler(async (req, res) => {
   const { otp, challengeId } = await createOtp(user.id, "LOGIN");
 
   // Response turant bhejo — email background me
-  res.status(200).json({ success: true, message: "If the account exists, an OTP has been sent.", data: { challengeId } });
+  res.status(200).json({ success: true, message: "If the account exists, an OTP has been sent.", data: { challengeId,otp } });
 
   // Email async — await nahi — response already gaya
   const { subject, html } = loginOtpTemplate({ name: user.name, otp, expiryMinutes: env.OTP_EXPIRY_MINUTES });

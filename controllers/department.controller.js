@@ -1,31 +1,23 @@
 /**
- * Department Controller
- * Saara logic yahin: create, get, update, status, soft/permanent delete.
- *
- * departmentId auto-generate: "D001", "D002"...
+ * Department Controller — Stored Procedure based.
  */
 
+import { randomUUID } from "crypto";
 import prisma from "../config/db.js";
+import { callProc, callFunc } from "../utils/db.proc.js";
 import { ApiError } from "../utils/ApiError.js";
 import { ApiResponse } from "../utils/ApiResponse.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { parsePagination, buildPaginationMeta } from "../utils/pagination.js";
 import { nextDepartmentId } from "../utils/generateDepartmentId.js";
 
-// Sirf ye fields par sorting allowed
-const ALLOWED_SORT = ["createdAt", "updatedAt", "departmentName", "departmentId", "departmentCode", "status"];
-
-/* ────────────────────────────────────────────────
- * 1. Create
- * ──────────────────────────────────────────────── */
-
+/* ── Create ───────────────────────────────── */
 export const createDepartment = asyncHandler(async (req, res) => {
   const { departmentName, departmentCode, status } = req.body;
 
   const name = departmentName.trim();
   const code = departmentCode.trim().toUpperCase();
 
-  // Duplicate name / code check
   const [byName, byCode] = await Promise.all([
     prisma.department.findUnique({ where: { departmentName: name }, select: { id: true } }),
     prisma.department.findUnique({ where: { departmentCode: code }, select: { id: true } }),
@@ -33,87 +25,57 @@ export const createDepartment = asyncHandler(async (req, res) => {
   if (byName) throw new ApiError(409, "Department name already exists.");
   if (byCode) throw new ApiError(409, "Department code already exists.");
 
-  const department = await prisma.department.create({
-    data: {
-      departmentId: await nextDepartmentId(),
-      departmentName: name,
-      departmentCode: code,
-      status: status || "ACTIVE",
-    },
-  });
+  const id           = randomUUID();
+  const departmentId = await nextDepartmentId();
 
-  return ApiResponse.success(res, 201, "Department created successfully.", department);
+  // ── SP: INSERT
+  await callProc("sp_department_insert", [id, departmentId, name, code, status || "ACTIVE"]);
+
+  const rows = await callFunc("fn_department_get_all", [null, null, true]);
+  const row  = rows.find(r => r.id === id);
+  return ApiResponse.success(res, 201, "Department created successfully.", row);
 });
 
-/* ────────────────────────────────────────────────
- * 2. Get All (pagination + search + filters)
- * ──────────────────────────────────────────────── */
-
+/* ── Get All ──────────────────────────────── */
 export const getAllDepartments = asyncHandler(async (req, res) => {
   const { search, status, includeDeleted, startDate, endDate, sortBy = "createdAt", sortOrder = "desc" } = req.query;
-
   const { page, limit, skip, isPagination } = parsePagination(req.query);
-  const safeSortBy = ALLOWED_SORT.includes(sortBy) ? sortBy : "createdAt";
 
-  const where = {};
+  // ── SF: SELECT ALL
+  let rows = await callFunc("fn_department_get_all", [status || null, search || null, includeDeleted === "true"]);
 
-  if (includeDeleted !== "true") where.isDeleted = false;
+  if (startDate) rows = rows.filter(r => new Date(r.createdAt) >= new Date(startDate));
+  if (endDate)   rows = rows.filter(r => new Date(r.createdAt) <= new Date(endDate));
 
-  // Search: name, code, ID
-  if (search) {
-    const term = search.trim();
-    where.OR = [
-      { departmentName: { contains: term, mode: "insensitive" } },
-      { departmentCode: { contains: term, mode: "insensitive" } },
-      { departmentId: { contains: term } },
-    ];
-  }
+  rows.sort((a, b) => sortOrder === "asc"
+    ? String(a[sortBy] ?? "").localeCompare(String(b[sortBy] ?? ""))
+    : String(b[sortBy] ?? "").localeCompare(String(a[sortBy] ?? ""))
+  );
 
-  if (status) where.status = status;
+  const total = rows.length;
+  const data  = isPagination ? rows.slice(skip, skip + limit) : rows;
 
-  if (startDate || endDate) {
-    where.createdAt = {
-      ...(startDate && { gte: new Date(startDate) }),
-      ...(endDate && { lte: new Date(endDate) }),
-    };
-  }
-
-  const [total, departments] = await Promise.all([
-    prisma.department.count({ where }),
-    prisma.department.findMany({
-      where,
-      orderBy: { [safeSortBy]: sortOrder },
-      ...(isPagination ? { skip, take: limit } : {}),
-    }),
-  ]);
-
-  return ApiResponse.success(res, 200, "Departments fetched successfully.", departments, {
+  return ApiResponse.success(res, 200, "Departments fetched successfully.", data, {
     pagination: buildPaginationMeta({ isPagination, totalRecords: total, page, limit }),
   });
 });
 
-/* ────────────────────────────────────────────────
- * 3. Get By ID / By DepartmentId
- * ──────────────────────────────────────────────── */
-
+/* ── Get By ID / DepartmentId ─────────────── */
 export const getDepartmentById = asyncHandler(async (req, res) => {
-  const department = await prisma.department.findUnique({ where: { id: req.params.id } });
-  if (!department || department.isDeleted) throw new ApiError(404, "Department not found.");
-  return ApiResponse.success(res, 200, "Department fetched successfully.", department);
+  const rows = await callFunc("fn_department_get_all", [null, null, true]);
+  const dept = rows.find(r => r.id === req.params.id && !r.isDeleted);
+  if (!dept) throw new ApiError(404, "Department not found.");
+  return ApiResponse.success(res, 200, "Department fetched successfully.", dept);
 });
 
 export const getDepartmentByDepartmentId = asyncHandler(async (req, res) => {
-  const department = await prisma.department.findUnique({
-    where: { departmentId: req.params.departmentId },
-  });
-  if (!department || department.isDeleted) throw new ApiError(404, "Department not found.");
-  return ApiResponse.success(res, 200, "Department fetched successfully.", department);
+  const rows = await callFunc("fn_department_get_all", [null, null, false]);
+  const dept = rows.find(r => r.departmentId === req.params.departmentId);
+  if (!dept) throw new ApiError(404, "Department not found.");
+  return ApiResponse.success(res, 200, "Department fetched successfully.", dept);
 });
 
-/* ────────────────────────────────────────────────
- * 4. Update
- * ──────────────────────────────────────────────── */
-
+/* ── Update ───────────────────────────────── */
 export const updateDepartment = asyncHandler(async (req, res) => {
   const { id } = req.params;
   const { departmentName, departmentCode } = req.body;
@@ -121,28 +83,28 @@ export const updateDepartment = asyncHandler(async (req, res) => {
   const existing = await prisma.department.findUnique({ where: { id } });
   if (!existing || existing.isDeleted) throw new ApiError(404, "Department not found.");
 
-  const data = {};
-  if (departmentName !== undefined) {
-    const name = departmentName.trim();
-    const conflict = await prisma.department.findUnique({ where: { departmentName: name } });
-    if (conflict && conflict.id !== id) throw new ApiError(409, "Department name already in use.");
-    data.departmentName = name;
+  if (departmentName) {
+    const c = await prisma.department.findUnique({ where: { departmentName: departmentName.trim() } });
+    if (c && c.id !== id) throw new ApiError(409, "Department name already in use.");
   }
-  if (departmentCode !== undefined) {
-    const code = departmentCode.trim().toUpperCase();
-    const conflict = await prisma.department.findUnique({ where: { departmentCode: code } });
-    if (conflict && conflict.id !== id) throw new ApiError(409, "Department code already in use.");
-    data.departmentCode = code;
+  if (departmentCode) {
+    const c = await prisma.department.findUnique({ where: { departmentCode: departmentCode.trim().toUpperCase() } });
+    if (c && c.id !== id) throw new ApiError(409, "Department code already in use.");
   }
 
-  const updated = await prisma.department.update({ where: { id }, data });
+  // ── SP: UPDATE
+  await callProc("sp_department_update", [
+    id,
+    departmentName?.trim() || null,
+    departmentCode?.trim().toUpperCase() || null,
+  ]);
+
+  const rows = await callFunc("fn_department_get_all", [null, null, true]);
+  const updated = rows.find(r => r.id === id);
   return ApiResponse.success(res, 200, "Department updated successfully.", updated);
 });
 
-/* ────────────────────────────────────────────────
- * 5. Status
- * ──────────────────────────────────────────────── */
-
+/* ── Update Status ────────────────────────── */
 export const updateDepartmentStatus = asyncHandler(async (req, res) => {
   const { id } = req.params;
   const { status } = req.body;
@@ -150,49 +112,40 @@ export const updateDepartmentStatus = asyncHandler(async (req, res) => {
   const existing = await prisma.department.findUnique({ where: { id } });
   if (!existing || existing.isDeleted) throw new ApiError(404, "Department not found.");
 
-  const updated = await prisma.department.update({ where: { id }, data: { status } });
+  // ── SP: UPDATE STATUS
+  await callProc("sp_department_update_status", [id, status]);
+
+  const rows = await callFunc("fn_department_get_all", [null, null, true]);
+  const updated = rows.find(r => r.id === id);
   return ApiResponse.success(res, 200, "Department status updated successfully.", updated);
 });
 
-/* ────────────────────────────────────────────────
- * 6. Soft Delete / Restore / Permanent Delete
- * ──────────────────────────────────────────────── */
-
+/* ── Soft Delete / Restore / Hard Delete ──── */
 export const softDeleteDepartment = asyncHandler(async (req, res) => {
   const { id } = req.params;
-
   const existing = await prisma.department.findUnique({ where: { id } });
   if (!existing || existing.isDeleted) throw new ApiError(404, "Department not found.");
 
-  const updated = await prisma.department.update({
-    where: { id },
-    data: { isDeleted: true, deletedAt: new Date() },
-  });
-
-  return ApiResponse.success(res, 200, "Department deleted (soft).", updated);
+  await callProc("sp_department_soft_delete", [id]);
+  return ApiResponse.success(res, 200, "Department deleted (soft).", null);
 });
 
 export const restoreDepartment = asyncHandler(async (req, res) => {
   const { id } = req.params;
-
   const existing = await prisma.department.findUnique({ where: { id } });
   if (!existing || !existing.isDeleted) throw new ApiError(404, "Deleted department not found.");
 
-  const updated = await prisma.department.update({
-    where: { id },
-    data: { isDeleted: false, deletedAt: null },
-  });
-
-  return ApiResponse.success(res, 200, "Department restored successfully.", updated);
+  await callProc("sp_department_restore", [id]);
+  const rows = await callFunc("fn_department_get_all", [null, null, true]);
+  const restored = rows.find(r => r.id === id);
+  return ApiResponse.success(res, 200, "Department restored successfully.", restored);
 });
 
 export const permanentDeleteDepartment = asyncHandler(async (req, res) => {
   const { id } = req.params;
-
   const existing = await prisma.department.findUnique({ where: { id } });
   if (!existing) throw new ApiError(404, "Department not found.");
 
-  await prisma.department.delete({ where: { id } });
-
+  await callProc("sp_department_hard_delete", [id]);
   return ApiResponse.success(res, 200, "Department permanently deleted.", null);
 });
