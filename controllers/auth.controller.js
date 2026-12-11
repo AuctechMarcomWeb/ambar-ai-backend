@@ -396,7 +396,49 @@ export const resetPassword = asyncHandler(async (req, res) => {
 
 export const getProfile = asyncHandler(async (req, res) => {
   const user = await findUser(req.user.id);
-  return ApiResponse.success(res, 200, "Profile fetched successfully.", sanitizeUser(user));
+  const safe = sanitizeUser(user);
+
+
+  // Driver ke liye assignedVehicle populate karo
+  if (safe.assignedVehicle && user.roles?.includes("DRIVER_TRANSPORTER")) {
+    const vehicle = await prisma.vehicle.findFirst({
+      where: {
+        registrationNumber: { equals: safe.assignedVehicle, mode: "insensitive" },
+        isDeleted: false,
+      },
+      select: {
+        id: true, vehicleId: true, registrationNumber: true,
+        vehicleType: true, make: true, model: true,
+        currentAvailability: true, operationalStatus: true,
+      },
+    });
+    safe.assignedVehicleDetails = vehicle || null;
+  }
+
+  // Employee ke liye department, designation, reportingSenior, facility populate karo
+  const isEmployee = user.roles?.some((r) => r !== "DRIVER_TRANSPORTER" && r !== "SUPERADMIN");
+  if (isEmployee) {
+    const [dept, desig, senior, facility] = await Promise.all([
+      user.departmentId
+        ? prisma.department.findUnique({ where: { id: user.departmentId }, select: { id: true, departmentId: true, departmentName: true, departmentCode: true } })
+        : null,
+      user.designationId
+        ? prisma.designation.findUnique({ where: { id: user.designationId }, select: { id: true, designationId: true, designationName: true, designationCode: true } })
+        : null,
+      user.reportingSeniorId
+        ? prisma.user.findUnique({ where: { id: user.reportingSeniorId }, select: { id: true, userId: true, empId: true, name: true } })
+        : null,
+      user.facilityId
+        ? prisma.location.findUnique({ where: { id: user.facilityId }, select: { id: true, locationId: true, locationName: true, locationCode: true } })
+        : null,
+    ]);
+    safe.department      = dept     || null;
+    safe.designation     = desig    || null;
+    safe.reportingSenior = senior   || null;
+    safe.facility        = facility || null;
+  }
+
+  return ApiResponse.success(res, 200, "Profile fetched successfully.", safe);
 });
 
 /* ────────────────────────────────────────────────
