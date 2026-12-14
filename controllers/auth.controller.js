@@ -209,6 +209,8 @@ export const sendLoginOtp = asyncHandler(async (req, res) => {
 
   const { otp, challengeId } = await createOtp(user.id, "LOGIN");
 
+  console.log("otp",otp)
+
   // Response turant bhejo — email background me
   res.status(200).json({ success: true, message: "If the account exists, an OTP has been sent.", data: { challengeId,otp } });
 

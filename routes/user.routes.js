@@ -1,4 +1,4 @@
-/**
+﻿/**
  * User management routes.
  * Base: /api/v1/users
  *
@@ -42,6 +42,10 @@ router.patch(
   userController.updateUserStatus
 );
 
+// Admin: reset any user's password
+router.patch("/:id/reset-password", adminAccess, userController.adminResetPassword);
+
 router.delete("/:id", adminAccess, userController.deleteUser);
 
 export default router;
+

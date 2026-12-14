@@ -1,0 +1,32 @@
+// MATERIAL MASTER
+// materialId auto-sequence: "MAT-0001", "MAT-0002"...
+
+enum MaterialStatus {
+  ACTIVE
+  INACTIVE
+}
+
+model Material {
+  id                    String         @id @default(uuid())
+  materialId            String         @unique  // "MAT-0001"
+  materialCode          String         @unique  // "RM-STL-01"
+  materialName          String         @unique
+  materialCategory      String?        // Raw Material, Packing Material etc
+  materialDescription   String?
+  materialSpecification String?
+  defaultUnit           String?        // KG, TON, PCS, LTR etc
+  hsnCode               String?
+  minimumQuantity       Float?
+  status                MaterialStatus @default(ACTIVE)
+  isDeleted             Boolean        @default(false)
+  deletedAt             DateTime?
+  createdAt             DateTime       @default(now())
+  updatedAt             DateTime       @updatedAt
+
+  @@index([materialName])
+  @@index([materialCode])
+  @@index([materialCategory])
+  @@index([status])
+  @@index([isDeleted])
+  @@index([createdAt])
+}

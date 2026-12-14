@@ -20,6 +20,7 @@ import driverRoutes from "./driver.routes.js";
 import employeeRoutes from "./employee.routes.js";
 import tripRoutes from "./trip.routes.js";
 import uploadRoutes from "./upload.routes.js";
+import materialRoutes from "./material.routes.js";
 import prisma from "../config/db.js";
 
 const router = Router();
@@ -61,5 +62,6 @@ router.use("/drivers", driverRoutes);
 router.use("/employees", employeeRoutes);
 router.use("/trips", tripRoutes);
 router.use("/upload", uploadRoutes);
+router.use("/materials", materialRoutes);
 
 export default router;

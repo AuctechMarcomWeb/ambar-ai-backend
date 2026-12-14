@@ -10,7 +10,7 @@ router.use(authenticate);
 const adminAccess = authorizeRoles("SUPERADMIN", "ADMIN");
 
 router.post("/",                          adminAccess, validate(createCustomerSchema),         customerController.createCustomer);
-router.get("/",                           adminAccess, validate(getCustomersQuerySchema, "query"), customerController.getAllCustomers);
+router.get("/",                            validate(getCustomersQuerySchema, "query"), customerController.getAllCustomers);
 router.get("/by-party-code/:partyCode",   adminAccess, customerController.getCustomerByPartyCode);
 router.get("/:id",                        adminAccess, customerController.getCustomerById);
 router.patch("/:id",                      adminAccess, validate(updateCustomerSchema),          customerController.updateCustomer);

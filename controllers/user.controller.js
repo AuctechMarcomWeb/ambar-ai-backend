@@ -117,7 +117,56 @@ export const getAllUsers = asyncHandler(async (req, res) => {
     prisma.user.findMany(findOptions),
   ]);
 
-  return ApiResponse.success(res, 200, "Users fetched successfully.", users, {
+  // Collect all relation IDs
+  const deptIds    = [...new Set(users.map((u) => u.departmentId).filter(Boolean))];
+  const desigIds   = [...new Set(users.map((u) => u.designationId).filter(Boolean))];
+  const seniorIds  = [...new Set(users.map((u) => u.reportingSeniorId).filter(Boolean))];
+  const facIds     = [...new Set(users.map((u) => u.facilityId).filter(Boolean))];
+
+  // Fetch all in parallel (4 queries total regardless of user count)
+  const [depts, desigs, seniors, facilities] = await Promise.all([
+    deptIds.length
+      ? prisma.department.findMany({
+          where: { id: { in: deptIds } },
+          select: { id: true, departmentId: true, departmentName: true, departmentCode: true },
+        })
+      : [],
+    desigIds.length
+      ? prisma.designation.findMany({
+          where: { id: { in: desigIds } },
+          select: { id: true, designationId: true, designationName: true, designationCode: true },
+        })
+      : [],
+    seniorIds.length
+      ? prisma.user.findMany({
+          where: { id: { in: seniorIds } },
+          select: { id: true, userId: true, empId: true, name: true },
+        })
+      : [],
+    facIds.length
+      ? prisma.location.findMany({
+          where: { id: { in: facIds } },
+          select: { id: true, locationId: true, locationName: true, locationCode: true },
+        })
+      : [],
+  ]);
+
+  // Build lookup maps
+  const deptMap    = Object.fromEntries(depts.map((d) => [d.id, d]));
+  const desigMap   = Object.fromEntries(desigs.map((d) => [d.id, d]));
+  const seniorMap  = Object.fromEntries(seniors.map((s) => [s.id, s]));
+  const facMap     = Object.fromEntries(facilities.map((f) => [f.id, f]));
+
+  // Attach relations to each user
+  const populated = users.map((user) => ({
+    ...user,
+    department:      deptMap[user.departmentId]      || null,
+    designation:     desigMap[user.designationId]    || null,
+    reportingSenior: seniorMap[user.reportingSeniorId] || null,
+    facility:        facMap[user.facilityId]          || null,
+  }));
+
+  return ApiResponse.success(res, 200, "Users fetched successfully.", populated, {
     pagination: buildPaginationMeta({ isPagination, totalRecords: total, page, limit }),
   });
 });
@@ -249,4 +298,35 @@ export const deleteUser = asyncHandler(async (req, res) => {
   await prisma.user.delete({ where: { id } });
 
   return ApiResponse.success(res, 200, "User deleted successfully.", null);
+});
+
+/* ────────────────────────────────────────────────
+ * Admin: Reset any user's password
+ * Only SUPERADMIN / ADMIN can call this
+ * ──────────────────────────────────────────────── */
+
+export const adminResetPassword = asyncHandler(async (req, res) => {
+  const { id } = req.params;
+  const { newPassword } = req.body;
+
+  if (!newPassword || newPassword.length < 8) {
+    throw new ApiError(422, "Password must be at least 8 characters.");
+  }
+
+  const existing = await prisma.user.findUnique({ where: { id } });
+  if (!existing) throw new ApiError(404, "User not found.");
+
+  const { hashPassword } = await import("../utils/generatePassword.js");
+  const hashed = await hashPassword(newPassword);
+
+  await prisma.user.update({
+    where: { id },
+    data: {
+      password:          hashed,
+      mustChangePassword: true,       // force change on next login
+      passwordChangedAt: new Date(),  // invalidate old tokens
+    },
+  });
+
+  return ApiResponse.success(res, 200, "Password reset successfully. User must change password on next login.", null);
 });
