@@ -106,7 +106,7 @@ router.post(
 // ── Account (Bill generation)
 router.post(
   "/generate-bill",
-  authorizeRoles("HOD", "ADMIN", "SUPERADMIN", "EMPLOYEE"),
+  authorizeRoles("ACCOUNT", "HOD", "ADMIN", "SUPERADMIN"),
   validate(generateBillSchema),
   tripController.generateBill
 );

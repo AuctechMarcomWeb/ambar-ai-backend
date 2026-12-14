@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-const EMPLOYEE_ROLES = ["ADMIN","HOD","DIRECTOR","TRANSPORT_MANAGER","DISPATCH","GATE","LOADING","EMPLOYEE"];
+const EMPLOYEE_ROLES = ["ADMIN","HOD","DIRECTOR","TRANSPORT_MANAGER","DISPATCH","GATE","LOADING","ACCOUNT","EMPLOYEE"];
 const dateOrNull = z.string().optional().nullable().transform((v) => v ? new Date(v) : null);
 
 export const createEmployeeSchema = z.object({
