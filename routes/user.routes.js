@@ -29,6 +29,13 @@ router.post("/", adminAccess, validate(createUserSchema), userController.createU
 
 router.get("/", adminAccess, validate(getUsersQuerySchema, "query"), userController.getAllUsers);
 
+// Dispatch managers list – Transport Manager ko assign flow ke liye allowed
+router.get(
+  "/dispatch-managers",
+  authorizeRoles("TRANSPORT_MANAGER", "SUPERADMIN", "ADMIN"),
+  userController.getDispatchManagers
+);
+
 router.get("/by-user-id/:userId", adminAccess, userController.getUserByUserId);
 
 router.get("/:id", adminAccess, userController.getUserById);

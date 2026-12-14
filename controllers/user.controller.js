@@ -172,6 +172,19 @@ export const getAllUsers = asyncHandler(async (req, res) => {
 });
 
 /* ────────────────────────────────────────────────
+ * 2b. Dispatch Managers list (Transport Manager assign flow ke liye)
+ * ──────────────────────────────────────────────── */
+export const getDispatchManagers = asyncHandler(async (req, res) => {
+  const users = await prisma.user.findMany({
+    where: { roles: { has: "DISPATCH" }, status: "ACTIVE" },
+    select: { id: true, userId: true, name: true, email: true, phone: true, roles: true },
+    orderBy: { name: "asc" },
+  });
+
+  return ApiResponse.success(res, 200, "Dispatch managers fetched successfully.", users);
+});
+
+/* ────────────────────────────────────────────────
  * 3. Get User (UUID se / public userId se)
  * ──────────────────────────────────────────────── */
 

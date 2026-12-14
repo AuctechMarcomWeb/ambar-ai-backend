@@ -217,12 +217,18 @@ export const acknowledgeDelay = asyncHandler(async (req, res) => {
 export const assignToDispatch = asyncHandler(async (req, res) => {
   const userId = req.user.id;
   const {
-    tripId, deliveryLocation, dispatchManagerId,
+    tripId, customerId, deliveryLocation, dispatchManagerId,
     materialDescription, quantity, unit, assignRemark,
   } = req.body;
 
   const trip = await prisma.trip.findUnique({ where: { id: tripId } });
   if (!trip) throw new ApiError(404, "Trip not found.");
+
+  // Optional: TM form se customer change ho to validate karke update karo
+  if (customerId) {
+    const customer = await prisma.customer.findUnique({ where: { id: customerId } });
+    if (!customer) throw new ApiError(404, "Customer not found.");
+  }
   if (trip.status !== "GATE_IN_COMPLETE") {
     throw new ApiError(400, `Cannot assign. Current status: ${trip.status}`);
   }
@@ -240,6 +246,7 @@ export const assignToDispatch = asyncHandler(async (req, res) => {
       data: {
         assignedBy:          userId,
         assignedAt:          new Date(),
+        ...(customerId ? { customerId } : {}),
         deliveryLocation,
         dispatchManagerId,
         materialDescription,
@@ -496,13 +503,33 @@ export const getTrips = asyncHandler(async (req, res) => {
   } else if (userRoles.includes("DISPATCH")) {
     where.dispatchManagerId = userId; // Dispatch sees assigned trips
   } else if (userRoles.includes("GATE")) {
-    // Gate sees trips awaiting gate-in or gate-out
-    where.status = { in: ["ARRIVED_AT_FACTORY", "BILL_GENERATED"] };
+    // Gate sees trips waiting at gate + vehicles currently inside the factory
+    where.status = {
+      in: [
+        "ARRIVED_AT_FACTORY",
+        "GATE_IN_COMPLETE",
+        "TRIP_ASSIGNED",
+        "LOADING_COMPLETE",
+        "BILL_GENERATED",
+        "GATE_OUT_COMPLETE",
+      ],
+    };
   }
   // TRANSPORT_MANAGER, ADMIN, SUPERADMIN see all
 
   // Apply additional filters
-  if (status)             where.status             = status;
+  // `status` supports a single value or a comma separated list (e.g. "GATE_IN_COMPLETE,TRIP_ASSIGNED")
+  if (status) {
+    const statuses = String(status)
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (statuses.length > 1) {
+      where.status = { in: statuses };
+    } else if (statuses.length === 1) {
+      where.status = statuses[0];
+    }
+  }
   if (movementCategory)   where.movementCategory   = movementCategory;
   if (driverId)           where.driverId           = driverId;
   if (dispatchManagerId)  where.dispatchManagerId  = dispatchManagerId;

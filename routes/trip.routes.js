@@ -36,27 +36,27 @@ router.post(
   "/arrived-at-factory",
   authorizeRoles("DRIVER_TRANSPORTER"),
   validate(arrivedAtFactorySchema),
-  tripController.arrivedAtFactory
+  tripController.arrivedAtFactory,
 );
 
 router.post(
   "/driver-status",
   authorizeRoles("DRIVER_TRANSPORTER"),
   validate(driverStatusSchema),
-  tripController.updateDriverStatus
+  tripController.updateDriverStatus,
 );
 
 router.post(
   "/add-expense",
   authorizeRoles("DRIVER_TRANSPORTER"),
   validate(addExpenseSchema),
-  tripController.addExpense
+  tripController.addExpense,
 );
 
 router.get(
   "/my-active-trip",
   authorizeRoles("DRIVER_TRANSPORTER"),
-  tripController.getMyActiveTrip
+  tripController.getMyActiveTrip,
 );
 
 // ── Gate Man endpoints
@@ -64,14 +64,14 @@ router.post(
   "/gate-in",
   authorizeRoles("GATE", "SUPERADMIN", "ADMIN"),
   validate(gateInSchema),
-  tripController.gateIn
+  tripController.gateIn,
 );
 
 router.post(
   "/gate-out",
   authorizeRoles("GATE", "SUPERADMIN", "ADMIN"),
   validate(gateOutSchema),
-  tripController.gateOut
+  tripController.gateOut,
 );
 
 // ── Transport Manager endpoints
@@ -79,28 +79,28 @@ router.post(
   "/acknowledge-delay",
   authorizeRoles("TRANSPORT_MANAGER", "SUPERADMIN", "ADMIN"),
   validate(acknowledgeDelaySchema),
-  tripController.acknowledgeDelay
+  tripController.acknowledgeDelay,
 );
 
 router.post(
   "/assign-to-dispatch",
   authorizeRoles("TRANSPORT_MANAGER", "SUPERADMIN", "ADMIN"),
   validate(assignToDispatchSchema),
-  tripController.assignToDispatch
+  tripController.assignToDispatch,
 );
 
 // ── Dispatch Manager endpoints
 router.post(
   "/start-loading",
   authorizeRoles("DISPATCH", "SUPERADMIN", "ADMIN"),
-  tripController.startLoading
+  tripController.startLoading,
 );
 
 router.post(
   "/loading-complete",
   authorizeRoles("DISPATCH", "SUPERADMIN", "ADMIN"),
   validate(loadingCompleteSchema),
-  tripController.loadingComplete
+  tripController.loadingComplete,
 );
 
 // ── Account (Bill generation)
@@ -108,9 +108,8 @@ router.post(
   "/generate-bill",
   authorizeRoles("ACCOUNT", "HOD", "ADMIN", "SUPERADMIN"),
   validate(generateBillSchema),
-  tripController.generateBill
+  tripController.generateBill,
 );
-
 
 router.get("/", validate(getTripQuerySchema, "query"), tripController.getTrips);
 router.get("/:id", tripController.getTripById);

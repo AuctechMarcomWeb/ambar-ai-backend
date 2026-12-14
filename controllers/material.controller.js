@@ -11,6 +11,21 @@ import { nextMaterialId } from "../utils/generateMaterialId.js";
 
 const ALLOWED_SORT = ["createdAt","updatedAt","materialName","materialId","materialCode","materialCategory","status"];
 
+/* ── Units list (distinct defaultUnit from ACTIVE materials) ── */
+export const getUnits = asyncHandler(async (req, res) => {
+  const rows = await prisma.material.findMany({
+    where: { status: "ACTIVE", isDeleted: false, defaultUnit: { not: null } },
+    select: { defaultUnit: true },
+    distinct: ["defaultUnit"],
+    orderBy: { defaultUnit: "asc" },
+  });
+
+  const units = rows.map((r) => r.defaultUnit).filter(Boolean);
+  const data = units.length ? units : ["KG", "TON", "BAGS", "PCS", "LTR"];
+
+  return ApiResponse.success(res, 200, "Units fetched successfully.", data);
+});
+
 /* ── Create ───────────────────────────────── */
 export const createMaterial = asyncHandler(async (req, res) => {
   const { materialCode, materialName, materialCategory, materialDescription,
