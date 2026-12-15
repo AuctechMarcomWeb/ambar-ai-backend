@@ -21,6 +21,7 @@ import {
   acknowledgeDelaySchema,
   assignToDispatchSchema,
   loadingCompleteSchema,
+  updateDispatchDetailsSchema,
   generateBillSchema,
   gateOutSchema,
   driverStatusSchema,
@@ -77,7 +78,7 @@ router.post(
 // ── Transport Manager endpoints
 router.post(
   "/acknowledge-delay",
-  authorizeRoles("TRANSPORT_MANAGER", "SUPERADMIN", "ADMIN"),
+  authorizeRoles("TRANSPORT_MANAGER", "DISPATCH", "ACCOUNT", "SUPERADMIN", "ADMIN"),
   validate(acknowledgeDelaySchema),
   tripController.acknowledgeDelay,
 );
@@ -94,6 +95,13 @@ router.post(
   "/start-loading",
   authorizeRoles("DISPATCH", "SUPERADMIN", "ADMIN"),
   tripController.startLoading,
+);
+
+router.post(
+  "/update-dispatch-details",
+  authorizeRoles("DISPATCH", "SUPERADMIN", "ADMIN"),
+  validate(updateDispatchDetailsSchema),
+  tripController.updateDispatchDetails,
 );
 
 router.post(

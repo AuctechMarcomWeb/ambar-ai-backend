@@ -11,7 +11,6 @@ const adminAccess = authorizeRoles("SUPERADMIN", "ADMIN");
 
 router.post("/",                          adminAccess, validate(createMaterialSchema),         materialController.createMaterial);
 router.get("/",                           adminAccess, validate(getMaterialsQuerySchema, "query"), materialController.getAllMaterials);
-router.get("/units",                      authorizeRoles("TRANSPORT_MANAGER", "DISPATCH", "GATE", "SUPERADMIN", "ADMIN"), materialController.getUnits);
 router.get("/by-material-id/:materialId", adminAccess, materialController.getMaterialByMaterialId);
 router.get("/:id",                        adminAccess, materialController.getMaterialById);
 router.patch("/:id",                      adminAccess, validate(updateMaterialSchema),          materialController.updateMaterial);

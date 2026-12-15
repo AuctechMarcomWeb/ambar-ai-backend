@@ -7,7 +7,6 @@ import { Router } from "express";
 import * as authController from "../controllers/auth.controller.js";
 import { authenticate } from "../middleware/auth.middleware.js";
 import { validate } from "../middleware/validate.middleware.js";
-import { loginRateLimit, otpRateLimit } from "../middleware/rateLimit.middleware.js";
 import {
   loginSchema,
   sendLoginOtpSchema,
@@ -23,24 +22,21 @@ import {
 const router = Router();
 
 // ── Password login ─────────────────────────────
-router.post("/login", loginRateLimit, validate(loginSchema), authController.login);
+router.post("/login", validate(loginSchema), authController.login);
 
 // ── OTP login ──────────────────────────────────
 router.post(
   "/login/otp/send",
-  // otpRateLimit,
   validate(sendLoginOtpSchema),
   authController.sendLoginOtp
 );
 router.post(
   "/login/otp/resend",
-  // otpRateLimit,
   validate(resendOtpSchema),
   authController.resendLoginOtp
 );
 router.post(
   "/login/otp/verify",
-  // loginRateLimit,
   validate(verifyLoginOtpSchema),
   authController.verifyLoginOtp
 );
@@ -48,19 +44,16 @@ router.post(
 // ── Forgot / reset password ────────────────────
 router.post(
   "/forgot-password/send-otp",
-  // otpRateLimit,
   validate(sendForgotPasswordOtpSchema),
   authController.sendForgotPasswordOtp
 );
 router.post(
   "/forgot-password/resend-otp",
-  otpRateLimit,
   validate(resendOtpSchema),
   authController.resendForgotPasswordOtp
 );
 router.post(
   "/forgot-password/verify-otp",
-  otpRateLimit,
   validate(verifyForgotPasswordOtpSchema),
   authController.verifyForgotPasswordOtp
 );

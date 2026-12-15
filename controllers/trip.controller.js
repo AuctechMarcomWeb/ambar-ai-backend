@@ -192,7 +192,8 @@ export const acknowledgeDelay = asyncHandler(async (req, res) => {
 
   const trip = await prisma.trip.findUnique({ where: { id: tripId } });
   if (!trip) throw new ApiError(404, "Trip not found.");
-  if (!["GATE_IN_COMPLETE", "TRIP_ASSIGNED"].includes(trip.status)) {
+  // TM: GATE_IN_COMPLETE · Dispatch: TRIP_ASSIGNED · Accounts: LOADING_COMPLETE
+  if (!["GATE_IN_COMPLETE", "TRIP_ASSIGNED", "LOADING_COMPLETE"].includes(trip.status)) {
     throw new ApiError(400, `Cannot acknowledge delay at status: ${trip.status}`);
   }
 
@@ -289,6 +290,46 @@ export const startLoading = asyncHandler(async (req, res) => {
 });
 
 
+export const updateDispatchDetails = asyncHandler(async (req, res) => {
+  const userId = req.user.id;
+  const { tripId, materialDescription, quantity, unit, remark } = req.body;
+
+  const trip = await prisma.trip.findUnique({ where: { id: tripId } });
+  if (!trip) throw new ApiError(404, "Trip not found.");
+  if (trip.dispatchManagerId !== userId) throw new ApiError(403, "This trip is not assigned to you.");
+  if (trip.status !== "TRIP_ASSIGNED") throw new ApiError(400, `Cannot edit details at status: ${trip.status}`);
+
+  // Customer & delivery location are locked — only material / qty / unit can change
+  const changes = {};
+  if (materialDescription !== undefined) changes.materialDescription = materialDescription;
+  if (quantity !== undefined)            changes.quantity = quantity;
+  if (unit !== undefined)                changes.unit = unit;
+
+  const before = {
+    materialDescription: trip.materialDescription,
+    quantity: trip.quantity,
+    unit: trip.unit,
+  };
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const t = await tx.trip.update({
+      where: { id: tripId },
+      data: { ...changes, updatedAt: new Date() },
+    });
+    // TripLogAction enum me alag value nahi hai (DB schema change avoid) → TRIP_ASSIGNED + metadata.type
+    await addLog(tx, tripId, "TRIP_ASSIGNED", userId, remark || "Details updated by Dispatch Manager", null, {
+      type: "DISPATCH_EDIT",
+      before,
+      after: changes,
+    });
+    return t;
+  });
+
+  const populated = await populateTrip({ ...updated, logs: [], expenses: [] });
+  return ApiResponse.success(res, 200, "Details updated.", populated);
+});
+
+
 export const loadingComplete = asyncHandler(async (req, res) => {
   const userId = req.user.id;
   const { tripId, actualMaterial, actualQuantity, unit, loadingPhoto, loadingRemark } = req.body;
@@ -305,7 +346,7 @@ export const loadingComplete = asyncHandler(async (req, res) => {
         actualMaterial,
         actualQuantity,
         unit,
-        loadingPhoto,
+        loadingPhoto: loadingPhoto || null,
         loadingRemark,
         loadingBy:  userId,
         loadingAt:  new Date(),
@@ -314,7 +355,7 @@ export const loadingComplete = asyncHandler(async (req, res) => {
       },
     });
 
-    await addLog(tx, tripId, "LOADING_COMPLETE", userId, loadingRemark, loadingPhoto, {
+    await addLog(tx, tripId, "LOADING_COMPLETE", userId, loadingRemark, loadingPhoto || null, {
       actualMaterial, actualQuantity, unit,
     });
 
@@ -547,6 +588,7 @@ export const getTrips = asyncHandler(async (req, res) => {
     prisma.trip.findMany({
       where,
       orderBy: { [safeSortBy]: sortOrder },
+      include: TRIP_INCLUDE, // logs needed by app (LOADING_STARTED, delay ack performer)
       ...(isPagination ? { skip, take: limit } : {}),
     }),
   ]);

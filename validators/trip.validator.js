@@ -37,13 +37,28 @@ export const assignToDispatchSchema = z.object({
   assignRemark:      z.string().trim().max(500).optional().nullable(),
 });
 
+// 4b. Dispatch Manager: Edit TM details (customer & location are locked)
+export const updateDispatchDetailsSchema = z
+  .object({
+    tripId:              z.string().uuid(),
+    materialDescription: z.string().trim().min(1, "Material description required").optional(),
+    quantity:            z.number().min(0.01, "Quantity required").optional(),
+    unit:                z.string().trim().min(1, "Unit required").optional(),
+    remark:              z.string().trim().max(500).optional().nullable(),
+  })
+  .strict() // customerId / deliveryLocation bheja to reject
+  .refine(
+    (d) => d.materialDescription !== undefined || d.quantity !== undefined || d.unit !== undefined,
+    { message: "Nothing to update." },
+  );
+
 // 5. Dispatch Manager: Loading Complete
 export const loadingCompleteSchema = z.object({
   tripId:         z.string().uuid(),
   actualMaterial: z.string().trim().min(1, "Material description required"),
   actualQuantity: z.number().min(0.01, "Quantity required"),
   unit:           z.string().trim().min(1, "Unit required"),
-  loadingPhoto:   z.string().url("Loading photo required"),
+  loadingPhoto:   z.string().url().optional().nullable(), // optional
   loadingRemark:  z.string().trim().max(500).optional().nullable(),
 });
 
