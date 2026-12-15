@@ -1,13 +1,13 @@
 /**
  * Upload Controller
- * Files Cloudinary par upload karta hai aur secure URL return karta hai.
+ * Uploads files to Cloudinary and returns the secure URL.
  *
  * Endpoints:
  *   POST /api/v1/upload/image     — image (jpg/png/webp/gif, max 5MB)
  *   POST /api/v1/upload/document  — PDF/Word/image (max 10MB)
  *   POST /api/v1/upload/video     — MP4/MOV (max 100MB)
- *   POST /api/v1/upload/any       — any file type (multer se nahi, direct buffer)
- *   DELETE /api/v1/upload/:publicId — Cloudinary se delete karo
+ *   POST /api/v1/upload/any       — any file type (not via multer, direct buffer)
+ *   DELETE /api/v1/upload/:publicId — delete from Cloudinary
  */
 
 import { cloudinary, cloudinaryConfigured } from "../config/cloudinary.js";
@@ -94,11 +94,11 @@ export const uploadVideoHandler = asyncHandler(async (req, res) => {
 });
 
 /* ── POST /upload/photo ────────────────────── */
-// Trip photos, driver photos etc ke liye — any image
+// For trip photos, driver photos etc — any image
 export const uploadPhotoHandler = asyncHandler(async (req, res) => {
   if (!req.file) throw new ApiError(400, "No photo provided. Use field name: photo");
 
-  // folder param se subfolder set karo (optional): ?folder=trips
+  // Set subfolder from the folder param (optional): ?folder=trips
   const folderParam = req.query.folder || "misc";
   const allowedFolders = ["trips", "drivers", "vehicles", "employees", "misc", "bills", "documents"];
   const folder = allowedFolders.includes(folderParam) ? folderParam : "misc";
@@ -125,7 +125,7 @@ export const deleteFileHandler = asyncHandler(async (req, res) => {
     throw new ApiError(503, "File upload service is not configured.");
   }
 
-  // publicId me slash hota hai — URL decode
+  // publicId contains slashes — URL decode
   const publicId = decodeURIComponent(req.params.publicId);
   const resourceType = req.query.type || "image"; // image | raw | video
 

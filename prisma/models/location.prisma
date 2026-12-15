@@ -17,7 +17,7 @@ model Location {
   createdAt    DateTime       @default(now())
   updatedAt    DateTime       @updatedAt
 
-  // Company relation — jis company ka ye location hai
+  // Company relation — the company this location belongs to
   companyId    String
   company      Company        @relation(fields: [companyId], references: [id])
 

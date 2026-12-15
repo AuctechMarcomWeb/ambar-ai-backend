@@ -1,5 +1,5 @@
 /**
- * Employee ke liye sequential empId: "EMP-0001", "EMP-0002"...
+ * Sequential empId for employees: "EMP-0001", "EMP-0002"...
  */
 import prisma from "../config/db.js";
 

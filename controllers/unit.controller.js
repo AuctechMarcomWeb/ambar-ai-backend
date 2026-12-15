@@ -1,7 +1,7 @@
 /**
  * Unit Controller — Unit master (KG, TON, BAGS ...)
- * unitId auto: "UNT-0001", unitCode unique (uppercase) e.g. "KG"
- * No hardcoded default units — sab kuch is master se aata hai.
+ * unitId auto: "UNT-0001", unitSymbol unique (uppercase) e.g. "KG"
+ * No hardcoded default units — everything comes from this master.
  */
 import prisma from "../config/db.js";
 import { ApiError } from "../utils/ApiError.js";
@@ -10,36 +10,37 @@ import { asyncHandler } from "../utils/asyncHandler.js";
 import { parsePagination, buildPaginationMeta } from "../utils/pagination.js";
 import { nextUnitId } from "../utils/generateUnitId.js";
 
-const ALLOWED_SORT = ["createdAt", "updatedAt", "unitCode", "unitName", "unitId", "status"];
+const ALLOWED_SORT = ["createdAt", "updatedAt", "unitSymbol", "unitName", "unitCategory", "unitId", "status"];
 
 /* ── Active units (workflow dropdowns: TM / Dispatch / Gate / Accounts) ── */
 export const getActiveUnits = asyncHandler(async (req, res) => {
   const units = await prisma.unit.findMany({
     where: { status: "ACTIVE", isDeleted: false },
-    select: { id: true, unitId: true, unitCode: true, unitName: true },
-    orderBy: { unitCode: "asc" },
+    select: { id: true, unitId: true, unitSymbol: true, unitName: true, unitCategory: true },
+    orderBy: { unitSymbol: "asc" },
   });
   return ApiResponse.success(res, 200, "Units fetched successfully.", units);
 });
 
 /* ── Create ───────────────────────────────── */
 export const createUnit = asyncHandler(async (req, res) => {
-  const { unitCode, unitName, description, status } = req.body;
-  const code = unitCode.trim().toUpperCase();
+  const { unitSymbol, unitName, unitCategory, description, status } = req.body;
+  const code = unitSymbol.trim().toUpperCase();
   const name = unitName.trim();
 
   const [byCode, byName] = await Promise.all([
-    prisma.unit.findUnique({ where: { unitCode: code }, select: { id: true } }),
+    prisma.unit.findUnique({ where: { unitSymbol: code }, select: { id: true } }),
     prisma.unit.findUnique({ where: { unitName: name }, select: { id: true } }),
   ]);
-  if (byCode) throw new ApiError(409, "Unit code already exists.");
+  if (byCode) throw new ApiError(409, "Unit symbol already exists.");
   if (byName) throw new ApiError(409, "Unit name already exists.");
 
   const unit = await prisma.unit.create({
     data: {
       unitId: await nextUnitId(),
-      unitCode: code,
+      unitSymbol: code,
       unitName: name,
+      unitCategory: unitCategory || null,
       description: description || null,
       status: status || "ACTIVE",
     },
@@ -59,9 +60,10 @@ export const getAllUnits = asyncHandler(async (req, res) => {
   if (search) {
     const term = search.trim();
     where.OR = [
-      { unitCode: { contains: term, mode: "insensitive" } },
+      { unitSymbol: { contains: term, mode: "insensitive" } },
       { unitName: { contains: term, mode: "insensitive" } },
       { unitId: { contains: term, mode: "insensitive" } },
+      { unitCategory: { contains: term, mode: "insensitive" } },
     ];
   }
 
@@ -92,14 +94,14 @@ export const updateUnit = asyncHandler(async (req, res) => {
   const existing = await prisma.unit.findUnique({ where: { id } });
   if (!existing || existing.isDeleted) throw new ApiError(404, "Unit not found.");
 
-  const { unitCode, unitName, description } = req.body;
+  const { unitSymbol, unitName, unitCategory, description } = req.body;
   const data = {};
 
-  if (unitCode !== undefined) {
-    const code = unitCode.trim().toUpperCase();
-    const c = await prisma.unit.findUnique({ where: { unitCode: code } });
-    if (c && c.id !== id) throw new ApiError(409, "Unit code already in use.");
-    data.unitCode = code;
+  if (unitSymbol !== undefined) {
+    const code = unitSymbol.trim().toUpperCase();
+    const c = await prisma.unit.findUnique({ where: { unitSymbol: code } });
+    if (c && c.id !== id) throw new ApiError(409, "Unit symbol already in use.");
+    data.unitSymbol = code;
   }
   if (unitName !== undefined) {
     const name = unitName.trim();
@@ -107,6 +109,7 @@ export const updateUnit = asyncHandler(async (req, res) => {
     if (c && c.id !== id) throw new ApiError(409, "Unit name already in use.");
     data.unitName = name;
   }
+  if (unitCategory !== undefined) data.unitCategory = unitCategory || null;
   if (description !== undefined) data.description = description || null;
 
   const updated = await prisma.unit.update({ where: { id }, data });

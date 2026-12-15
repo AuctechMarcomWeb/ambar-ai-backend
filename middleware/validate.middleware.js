@@ -20,9 +20,9 @@ export function validate(schema, source = "body") {
     try {
       const parsed = schema.parse(req[source]);
 
-      // Body/params par parsed value set karo.
-      // NOTE: Express 5 me req.query getter-only hai — wahan sirf validate
-      // karte hain, assign nahi karte (controller raw query hi use karta hai).
+      // Set the parsed value on body/params.
+      // NOTE: Express 5 me req.query is getter-only — there we only validate
+      // and do not assign (the controller uses the raw query).
       if (source === "body") {
         req.body = parsed;
       } else if (source === "params") {

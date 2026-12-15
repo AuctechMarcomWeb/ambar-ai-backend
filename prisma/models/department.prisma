@@ -17,7 +17,7 @@ model Department {
   createdAt    DateTime       @default(now())
   updatedAt    DateTime       @updatedAt
 
-  // Is department ki saari designations + assets + vehicles
+  // All designations + assets + vehicles of this department
   designations Designation[]
   assets       Asset[]
   vehicles     Vehicle[]

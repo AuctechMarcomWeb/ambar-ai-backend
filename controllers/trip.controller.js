@@ -225,7 +225,7 @@ export const assignToDispatch = asyncHandler(async (req, res) => {
   const trip = await prisma.trip.findUnique({ where: { id: tripId } });
   if (!trip) throw new ApiError(404, "Trip not found.");
 
-  // Optional: TM form se customer change ho to validate karke update karo
+  // Optional: if the TM form changes the customer, validate and update it
   if (customerId) {
     const customer = await prisma.customer.findUnique({ where: { id: customerId } });
     if (!customer) throw new ApiError(404, "Customer not found.");
@@ -316,7 +316,7 @@ export const updateDispatchDetails = asyncHandler(async (req, res) => {
       where: { id: tripId },
       data: { ...changes, updatedAt: new Date() },
     });
-    // TripLogAction enum me alag value nahi hai (DB schema change avoid) → TRIP_ASSIGNED + metadata.type
+    // TripLogAction enum has no separate value (avoids a DB schema change) → TRIP_ASSIGNED + metadata.type
     await addLog(tx, tripId, "TRIP_ASSIGNED", userId, remark || "Details updated by Dispatch Manager", null, {
       type: "DISPATCH_EDIT",
       before,
@@ -528,7 +528,7 @@ export const getTrips = asyncHandler(async (req, res) => {
 
   const {
     status, movementCategory, driverId, dispatchManagerId,
-    companyId, customerId, startDate, endDate,
+    companyId, customerId, startDate, endDate, dateField,
     sortBy = "createdAt", sortOrder = "desc",
   } = req.query;
 
@@ -577,7 +577,10 @@ export const getTrips = asyncHandler(async (req, res) => {
   if (companyId)          where.companyId          = companyId;
   if (customerId)         where.customerId         = customerId;
   if (startDate || endDate) {
-    where.createdAt = {
+    // e.g. dateField=billGeneratedAt → "billed today" even if the trip has moved on
+    const DATE_FIELDS = ["createdAt", "arrivedAtFactoryAt", "gateInAt", "assignedAt", "loadingAt", "billGeneratedAt", "gateOutAt", "tripCompleteAt"];
+    const dateKey = DATE_FIELDS.includes(dateField) ? dateField : "createdAt";
+    where[dateKey] = {
       ...(startDate && { gte: new Date(startDate) }),
       ...(endDate   && { lte: new Date(endDate) }),
     };
@@ -611,6 +614,12 @@ export const getTripById = asyncHandler(async (req, res) => {
     },
   });
   if (!trip) throw new ApiError(404, "Trip not found.");
+
+  // A driver may open only their own trip (same rule as the GET /trips list)
+  const roles = req.user.roles || [];
+  if (roles.includes("DRIVER_TRANSPORTER") && trip.driverId !== req.user.id) {
+    throw new ApiError(404, "Trip not found.");
+  }
 
   const populated = await populateTrip(trip);
   return ApiResponse.success(res, 200, "Trip fetched.", populated);

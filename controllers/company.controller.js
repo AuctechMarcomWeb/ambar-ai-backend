@@ -1,6 +1,6 @@
 /**
  * Company Controller — Stored Procedure based.
- * Saari DB operations stored procedures se hoti hain.
+ * All DB operations go through stored procedures.
  *
  * Procedures used:
  *   sp_company_insert, sp_company_update, sp_company_update_status
@@ -64,7 +64,7 @@ export const getAllCompanies = asyncHandler(async (req, res) => {
     includeDeleted === "true",
   ]);
 
-  // State/city filter (procedure me nahi tha — application layer)
+  // State/city filter (not in the procedure — application layer)
   if (state) rows = rows.filter(r => r.state?.toLowerCase().includes(state.toLowerCase()));
   if (city)  rows = rows.filter(r => r.city?.toLowerCase().includes(city.toLowerCase()));
 

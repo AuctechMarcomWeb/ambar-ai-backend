@@ -106,6 +106,8 @@ export const getTripQuerySchema = z.object({
   customerId:       z.string().optional(),
   startDate:        z.string().optional(),
   endDate:          z.string().optional(),
+  // Which timestamp startDate/endDate filter on (default createdAt)
+  dateField:        z.enum(["createdAt", "arrivedAtFactoryAt", "gateInAt", "assignedAt", "loadingAt", "billGeneratedAt", "gateOutAt", "tripCompleteAt"]).optional(),
   sortBy:           z.string().optional(),
   sortOrder:        z.enum(["asc", "desc"]).optional(),
 });

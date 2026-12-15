@@ -2,10 +2,11 @@
  * Report Controller — Admin / Director dashboard + reports.
  *
  * GET /api/v1/reports/dashboard?range=today|7d|30d   (or startDate & endDate ISO)
+ *     optional: recentLimit (default 15), slaLimit (default 20) — max 100
  *
- * live   → abhi ki position (range se independent): gate pe, andar, road pe, status-wise
+ * live   → current position (independent of range): at gate, inside, on road, by status
  * period → range me kya hua: arrived, gate-in, assigned, loaded, billed, gate-out, completed
- * sla    → abhi overdue stages (owner + kitne minute)
+ * sla    → currently overdue stages (owner + minutes overdue)
  * recent → latest trip activity (audit trail)
  * trend  → day-wise arrived / completed (range ke andar, max 31 din)
  */
@@ -18,7 +19,7 @@ const INSIDE = ["GATE_IN_COMPLETE", "TRIP_ASSIGNED", "LOADING_COMPLETE", "BILL_G
 const ON_ROAD = ["GATE_OUT_COMPLETE", "IN_TRANSIT", "ARRIVED_AT_CUSTOMER", "UNLOADING_COMPLETE", "RETURN_TO_FACTORY"];
 const CLOSED = ["TRIP_COMPLETE", "CANCELLED"];
 
-// Stage SLA (minutes) — app ke FLOWS.Outward.sla ke saath sync
+// Stage SLA (minutes) — in sync with the app's FLOWS.Outward.sla
 const SLA = [
   { status: "ARRIVED_AT_FACTORY", since: "arrivedAtFactoryAt", limit: 30,  stage: "Waiting at gate",      owner: "Gate" },
   { status: "GATE_IN_COMPLETE",   since: "gateInAt",           limit: 30,  stage: "Awaiting allocation",  owner: "Transport Manager" },
@@ -58,6 +59,10 @@ export const getDashboardReport = asyncHandler(async (req, res) => {
   const { start, end, key } = resolveRange(req.query);
   const now = new Date();
   const inRange = between(start, end);
+  // "View all" screens: zyada items (max 100)
+  const clampLimit = (v, def) => Math.min(Math.max(parseInt(v, 10) || def, 1), 100);
+  const recentLimit = clampLimit(req.query.recentLimit, 15);
+  const slaLimit = clampLimit(req.query.slaLimit, 20);
 
   const [
     statusGroups,
@@ -103,7 +108,7 @@ export const getDashboardReport = asyncHandler(async (req, res) => {
     }),
     prisma.tripLog.findMany({
       orderBy: { performedAt: "desc" },
-      take: 15,
+      take: recentLimit,
       include: { trip: { select: { tripNumber: true, vehicleRegNo: true } } },
     }),
     prisma.trip.findMany({ where: { arrivedAtFactoryAt: inRange }, select: { arrivedAtFactoryAt: true } }),
@@ -196,7 +201,7 @@ export const getDashboardReport = asyncHandler(async (req, res) => {
     sla: {
       overdue: slaItems.length,
       unacknowledged: slaItems.filter((i) => !i.acknowledged).length,
-      items: slaItems.slice(0, 20),
+      items: slaItems.slice(0, slaLimit),
     },
     recent,
     trend: days,

@@ -2,16 +2,18 @@ import { z } from "zod";
 const statusEnum = z.enum(["ACTIVE", "INACTIVE"]);
 
 export const createUnitSchema = z.object({
-  unitCode:    z.string().trim().min(1).max(20),
+  unitSymbol:  z.string().trim().min(1).max(20),
   unitName:    z.string().trim().min(1).max(100),
+  unitCategory: z.string().trim().max(50).optional().nullable(),
   description: z.string().trim().max(500).optional().nullable(),
   status:      statusEnum.optional().default("ACTIVE"),
 });
 
 export const updateUnitSchema = z
   .object({
-    unitCode:    z.string().trim().min(1).max(20).optional(),
+    unitSymbol:  z.string().trim().min(1).max(20).optional(),
     unitName:    z.string().trim().min(1).max(100).optional(),
+    unitCategory: z.string().trim().max(50).optional().nullable(),
     description: z.string().trim().max(500).optional().nullable(),
   })
   .refine((d) => Object.keys(d).length > 0, { message: "At least one field required." });

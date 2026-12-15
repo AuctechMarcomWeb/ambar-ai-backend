@@ -1,6 +1,6 @@
 /**
  * Auth Controller
- * Saara authentication logic yahin hai: login, OTP, password change/reset, profile, FCM, logout.
+ * All authentication logic lives here: login, OTP, password change/reset, profile, FCM, logout.
  */
 
 import crypto from "crypto";
@@ -26,14 +26,14 @@ export function sanitizeUser(user) {
   return safe;
 }
 
-// User dhundo UUID se, na mile to 404
+// Find user by UUID, 404 if not found
 async function findUser(id) {
   const user = await prisma.user.findUnique({ where: { id } });
   if (!user) throw new ApiError(404, "User not found.");
   return user;
 }
 
-// userId / email / phone — kisi bhi se user resolve karo
+// Resolve user from any of userId / email / phone
 async function findByIdentifier(identifier) {
   const value = identifier.trim();
   return prisma.user.findFirst({
@@ -47,7 +47,7 @@ async function findByIdentifier(identifier) {
   });
 }
 
-// Inactive user ko access band
+// Block access for inactive users
 function assertActive(user) {
   if (user.status !== "ACTIVE") {
     throw new ApiError(403, "Your account is inactive. Please contact your administrator.");
@@ -76,7 +76,7 @@ async function sendEmail(to, subject, html) {
  * OTP Core
  * ──────────────────────────────────────────────── */
 
-// Naya OTP banao, purana invalidate karo
+// Create a new OTP and invalidate the old one
 async function createOtp(userId, purpose) {
   const otp = generateOTP();
   const expiresAt = new Date(Date.now() + env.OTP_EXPIRY_MINUTES * 60 * 1000);
@@ -128,7 +128,7 @@ async function resendOtp(challengeId, purpose) {
   return { otp, challengeId };
 }
 
-// OTP verify karo, sahi ho to consume
+// Verify OTP and consume it if valid
 async function verifyOtp(challengeId, candidateOtp, purpose) {
   const record = await prisma.otp.findUnique({ where: { challengeId } });
   if (!record) throw new ApiError(400, "Invalid challenge ID.");
@@ -139,7 +139,7 @@ async function verifyOtp(challengeId, candidateOtp, purpose) {
     throw new ApiError(429, "Maximum attempts exceeded. Please request a new OTP.");
   }
 
-  // Attempt count badhao (brute force se bachne ke liye pehle hi)
+  // Increment attempt count first (brute-force protection)
   await prisma.otp.update({
     where: { challengeId },
     data: { attempts: { increment: 1 } },
@@ -214,7 +214,7 @@ export const sendLoginOtp = asyncHandler(async (req, res) => {
   // Response turant bhejo — email background me
   res.status(200).json({ success: true, message: "If the account exists, an OTP has been sent.", data: { challengeId,otp } });
 
-  // Email async — await nahi — response already gaya
+  // Email is async — not awaited — response already sent
   const { subject, html } = loginOtpTemplate({ name: user.name, otp, expiryMinutes: env.OTP_EXPIRY_MINUTES });
   sendEmail(user.email, subject, html).catch((err) =>
     console.error(`OTP email failed for ${user.email}:`, err.message)
@@ -290,7 +290,7 @@ export const sendForgotPasswordOtp = asyncHandler(async (req, res) => {
     where: { email: req.body.email.trim().toLowerCase() },
   });
 
-  // Registered / unregistered — dono ke liye same response
+  // Same response for registered and unregistered users
   if (!user || user.status !== "ACTIVE") {
     return ApiResponse.success(res, 200, "If the email is registered, an OTP has been sent.", {
       challengeId: crypto.randomUUID(),
@@ -331,7 +331,7 @@ export const verifyForgotPasswordOtp = asyncHandler(async (req, res) => {
 
   const userId = await verifyOtp(challengeId, otp, "RESET_PASSWORD");
 
-  // Short-lived single-use reset token banao
+  // Create a short-lived single-use reset token
   const resetToken = signResetToken(userId);
   const resetTokenHash = crypto.createHash("sha256").update(resetToken).digest("hex");
 
@@ -363,7 +363,7 @@ export const resetPassword = asyncHandler(async (req, res) => {
 
   const user = await findUser(payload.sub);
 
-  // Stored hash se match karo (single-use check)
+  // Match against the stored hash (single-use check)
   const incomingHash = crypto.createHash("sha256").update(resetToken).digest("hex");
   if (!user.resetToken || user.resetToken !== incomingHash) {
     throw new ApiError(400, "Reset token has already been used or is invalid.");
@@ -383,7 +383,7 @@ export const resetPassword = asyncHandler(async (req, res) => {
     },
   });
 
-  // Pending reset OTPs bhi invalidate
+  // Also invalidate pending reset OTPs
   await prisma.otp.updateMany({
     where: { userId: user.id, purpose: "RESET_PASSWORD", isUsed: false },
     data: { isUsed: true, usedAt: new Date() },
@@ -401,7 +401,7 @@ export const getProfile = asyncHandler(async (req, res) => {
   const safe = sanitizeUser(user);
 
 
-  // Driver ke liye assignedVehicle populate karo
+  // Populate assignedVehicle for drivers
   if (safe.assignedVehicle && user.roles?.includes("DRIVER_TRANSPORTER")) {
     const vehicle = await prisma.vehicle.findFirst({
       where: {
@@ -417,7 +417,7 @@ export const getProfile = asyncHandler(async (req, res) => {
     safe.assignedVehicleDetails = vehicle || null;
   }
 
-  // Employee ke liye department, designation, reportingSenior, facility populate karo
+  // Populate department, designation, reportingSenior, facility for employees
   const isEmployee = user.roles?.some((r) => r !== "DRIVER_TRANSPORTER" && r !== "SUPERADMIN");
   if (isEmployee) {
     const [dept, desig, senior, facility] = await Promise.all([

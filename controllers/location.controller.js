@@ -1,9 +1,9 @@
 /**
  * Location Controller
- * Saara logic yahin: create, get, update, status, soft/permanent delete.
+ * All logic lives here: create, get, update, status, soft/permanent delete.
  *
  * locationId auto-generate: "L001", "L002"...
- * Har location ek Company se judi hoti hai (companyId UUID chahiye).
+ * Every location belongs to a Company (companyId UUID required).
  */
 
 import prisma from "../config/db.js";
@@ -16,7 +16,7 @@ import { nextLocationId } from "../utils/generateLocationId.js";
 // Sirf ye fields par sorting allowed
 const ALLOWED_SORT = ["createdAt", "updatedAt", "locationName", "locationId", "locationCode", "locationType", "city", "status"];
 
-// Response me company ka basic info bhi do
+// Include basic company info in the response
 const COMPANY_INCLUDE = {
   company: {
     select: { id: true, companyId: true, companyName: true, companyCode: true },
