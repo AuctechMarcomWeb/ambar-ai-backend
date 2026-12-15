@@ -25,34 +25,47 @@ router.use(authenticate);
 
 const adminAccess = authorizeRoles("SUPERADMIN", "ADMIN");
 
-router.post("/", adminAccess, validate(createUserSchema), userController.createUser);
+router.post(
+  "/",
+  adminAccess,
+  validate(createUserSchema),
+  userController.createUser,
+);
 
-router.get("/", adminAccess, validate(getUsersQuerySchema, "query"), userController.getAllUsers);
+router.get(
+  "/",
+  adminAccess,
+  validate(getUsersQuerySchema, "query"),
+  userController.getAllUsers,
+);
 
 // Dispatch managers list – Transport Manager ko assign flow ke liye allowed
 router.get(
   "/dispatch-managers",
   authorizeRoles("TRANSPORT_MANAGER", "SUPERADMIN", "ADMIN"),
-  userController.getDispatchManagers
+  userController.getDispatchManagers,
 );
 
 router.get("/by-user-id/:userId", adminAccess, userController.getUserByUserId);
 
 router.get("/:id", adminAccess, userController.getUserById);
 
-router.patch("/:id",  validate(updateUserSchema), userController.updateUser);
+router.patch("/:id", validate(updateUserSchema), userController.updateUser);
 
 router.patch(
   "/:id/status",
   adminAccess,
   validate(updateStatusSchema),
-  userController.updateUserStatus
+  userController.updateUserStatus,
 );
 
 // Admin: reset any user's password
-router.patch("/:id/reset-password", adminAccess, userController.adminResetPassword);
+router.patch(
+  "/:id/reset-password",
+  adminAccess,
+  userController.adminResetPassword,
+);
 
 router.delete("/:id", adminAccess, userController.deleteUser);
 
 export default router;
-
