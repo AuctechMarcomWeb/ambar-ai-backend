@@ -22,6 +22,7 @@ import tripRoutes from "./trip.routes.js";
 import uploadRoutes from "./upload.routes.js";
 import materialRoutes from "./material.routes.js";
 import unitRoutes from "./unit.routes.js";
+import unitRoutes from "./unit.routes.js";
 import prisma from "../config/db.js";
 
 const router = Router();
@@ -64,6 +65,7 @@ router.use("/employees", employeeRoutes);
 router.use("/trips", tripRoutes);
 router.use("/upload", uploadRoutes);
 router.use("/materials", materialRoutes);
+router.use("/units", unitRoutes);
 router.use("/units", unitRoutes);
 
 export default router;

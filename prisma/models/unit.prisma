@@ -1,6 +1,5 @@
-// UNIT MASTER (KG, TON, BAGS, PCS, LTR ...)
-// unitId auto-sequence: "UNT-0001", "UNT-0002"...
-// Trip / Material workflow ke units yahin se aate hain — koi hardcoded default nahi.
+// UNIT OF MEASUREMENT
+// unitId auto: "UNT-0001", "UNT-0002"...
 
 enum UnitStatus {
   ACTIVE
@@ -8,18 +7,20 @@ enum UnitStatus {
 }
 
 model Unit {
-  id          String     @id @default(uuid())
-  unitId      String     @unique  // "UNT-0001"
-  unitCode    String     @unique  // "KG" (uppercase)
-  unitName    String     @unique  // "Kilogram"
-  description String?
-  status      UnitStatus @default(ACTIVE)
-  isDeleted   Boolean    @default(false)
-  deletedAt   DateTime?
-  createdAt   DateTime   @default(now())
-  updatedAt   DateTime   @updatedAt
+  id           String     @id @default(uuid())
+  unitId       String     @unique  // "UNT-0001"
+  unitName     String     @unique  // "Kilogram"
+  unitSymbol   String     @unique  // "KG"
+  unitCategory String?    // Weight, Volume, Length, Count, Area...
+  description  String?
+  status       UnitStatus @default(ACTIVE)
+  isDeleted    Boolean    @default(false)
+  deletedAt    DateTime?
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
 
   @@index([unitName])
+  @@index([unitCategory])
   @@index([status])
   @@index([isDeleted])
   @@index([createdAt])
