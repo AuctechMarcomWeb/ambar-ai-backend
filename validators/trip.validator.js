@@ -19,6 +19,17 @@ export const gateInSchema = z.object({
   note:             z.string().trim().max(500).optional().nullable(),
 });
 
+// 2b. Gate Man: direct entry for a registered vehicle (no driver "arrived" step)
+export const gateEntrySchema = z.object({
+  vehicleId:        z.string().uuid("Vehicle required"),
+  driverId:         z.string().uuid("Driver required"),
+  companyId:        z.string().uuid("Company required"),
+  customerId:       z.string().uuid("Customer required"),
+  movementCategory: z.enum(["INLOADING", "OUTLOADING"]),
+  gateInPhoto:      z.string().url("Gate-in photo required"),
+  note:             z.string().trim().max(500).optional().nullable(),
+});
+
 // 3. Transport Manager: Acknowledge Delay
 export const acknowledgeDelaySchema = z.object({
   tripId:      z.string().uuid(),

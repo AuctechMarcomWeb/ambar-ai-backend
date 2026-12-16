@@ -6,18 +6,18 @@
 // ─────────────────────────────────────────────
 
 enum TripStatus {
-  ARRIVED_AT_FACTORY       // Driver ne factory pe arrive mark kiya
-  GATE_IN_COMPLETE         // Gate-man ne gate-in kiya
+  ARRIVED_AT_FACTORY       // Driver marked arrival at the factory
+  GATE_IN_COMPLETE         // Gate man completed gate-in
   TRIP_ASSIGNED            // Transport manager assigned it to dispatch
-  LOADING_COMPLETE         // Dispatch ne loading complete kiya
-  BILL_GENERATED           // Account ne bill generate kiya
-  GATE_OUT_COMPLETE        // Gate-man ne gate-out kiya
+  LOADING_COMPLETE         // Dispatch completed loading
+  BILL_GENERATED           // Accounts generated the bill
+  GATE_OUT_COMPLETE        // Gate man completed gate-out
   IN_TRANSIT               // Driver is on the way
   ARRIVED_AT_CUSTOMER      // Driver reached the customer
-  UNLOADING_COMPLETE       // Unloading ho gayi
+  UNLOADING_COMPLETE       // Unloading done
   RETURN_TO_FACTORY        // Driver is returning
-  TRIP_COMPLETE            // Trip poori ho gayi
-  CANCELLED                // Cancel kar diya
+  TRIP_COMPLETE            // Trip finished
+  CANCELLED                // Cancelled
 }
 
 enum MovementCategory {

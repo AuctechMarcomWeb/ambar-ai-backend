@@ -186,6 +186,73 @@ export const gateIn = asyncHandler(async (req, res) => {
 
 
 
+const OPEN_TRIP = { notIn: ["TRIP_COMPLETE", "CANCELLED"] };
+
+// Gate: direct gate-in of a registered vehicle. Creates the trip and completes
+// gate-in in one step (logs ARRIVED_AT_FACTORY + GATE_IN).
+export const gateEntry = asyncHandler(async (req, res) => {
+  const gateUserId = req.user.id;
+  const { vehicleId, driverId, companyId, customerId, movementCategory, gateInPhoto, note } = req.body;
+
+  const [vehicle, driver, company, customer] = await Promise.all([
+    prisma.vehicle.findUnique({ where: { id: vehicleId } }),
+    prisma.user.findUnique({ where: { id: driverId }, select: { id: true, roles: true, status: true } }),
+    prisma.company.findUnique({ where: { id: companyId }, select: { id: true } }),
+    prisma.customer.findUnique({ where: { id: customerId }, select: { id: true } }),
+  ]);
+  if (!vehicle || vehicle.isDeleted) throw new ApiError(404, "Vehicle not found.");
+  if (vehicle.operationalStatus !== "ACTIVE") throw new ApiError(400, "Vehicle is not active.");
+  if (!driver || !driver.roles?.includes("DRIVER_TRANSPORTER")) throw new ApiError(404, "Driver not found.");
+  if (driver.status !== "ACTIVE") throw new ApiError(400, "Driver is not active.");
+  if (!company) throw new ApiError(404, "Company not found.");
+  if (!customer) throw new ApiError(404, "Customer not found.");
+
+  const [vehicleTrip, driverTrip] = await Promise.all([
+    prisma.trip.findFirst({ where: { vehicleId, status: OPEN_TRIP }, select: { tripNumber: true, status: true } }),
+    prisma.trip.findFirst({ where: { driverId, status: OPEN_TRIP }, select: { tripNumber: true } }),
+  ]);
+  if (vehicleTrip) {
+    throw new ApiError(409, `Vehicle already has an open trip: ${vehicleTrip.tripNumber} (${vehicleTrip.status}).`);
+  }
+  if (driverTrip) throw new ApiError(409, `Driver already has an open trip: ${driverTrip.tripNumber}.`);
+
+  const tripNumber = await nextTripNumber();
+  const now = new Date();
+
+  const trip = await prisma.$transaction(async (tx) => {
+    const t = await tx.trip.create({
+      data: {
+        id: randomUUID(),
+        tripNumber,
+        vehicleId,
+        driverId,
+        vehicleRegNo:       vehicle.registrationNumber,
+        arrivedAtFactoryAt: now,
+        companyId,
+        customerId,
+        movementCategory,
+        gateInBy:           gateUserId,
+        gateInAt:           now,
+        gateInPhoto,
+        status:             "GATE_IN_COMPLETE",
+        createdBy:          gateUserId,
+        updatedAt:          now,
+      },
+    });
+    await addLog(tx, t.id, "ARRIVED_AT_FACTORY", gateUserId, "Registered vehicle entered at gate", gateInPhoto, {
+      vehicleRegNo: vehicle.registrationNumber,
+      source: "GATE",
+    });
+    await addLog(tx, t.id, "GATE_IN", gateUserId, note, gateInPhoto, { companyId, customerId, movementCategory });
+    return t;
+  });
+
+  const populated = await populateTrip({ ...trip, logs: [], expenses: [] });
+  return ApiResponse.success(res, 201, `Gate-In complete. Trip ${tripNumber} created.`, populated);
+});
+
+
+
 export const acknowledgeDelay = asyncHandler(async (req, res) => {
   const userId = req.user.id;
   const { tripId, delayReason } = req.body;
@@ -537,6 +604,9 @@ export const getTrips = asyncHandler(async (req, res) => {
   const safeSortBy = ALLOWED_SORT.includes(sortBy) ? sortBy : "createdAt";
 
   const where = {};
+  // Statuses a role may see at all; null = no limit. A `status` query is
+  // intersected with this, so it can never widen the role's view.
+  let allowedStatuses = null;
 
   // Role-based filtering
   if (userRoles.includes("DRIVER_TRANSPORTER")) {
@@ -544,32 +614,42 @@ export const getTrips = asyncHandler(async (req, res) => {
   } else if (userRoles.includes("DISPATCH")) {
     where.dispatchManagerId = userId; // Dispatch sees assigned trips
   } else if (userRoles.includes("GATE")) {
-    // Gate sees trips waiting at gate + vehicles currently inside the factory
-    where.status = {
-      in: [
-        "ARRIVED_AT_FACTORY",
-        "GATE_IN_COMPLETE",
-        "TRIP_ASSIGNED",
-        "LOADING_COMPLETE",
-        "BILL_GENERATED",
-        "GATE_OUT_COMPLETE",
-      ],
-    };
+    // Gate: every trip that passed (or waits at) the gate. Post-exit statuses
+    // are needed for "gate-out today" / Today's Entries. Cancelled trips hidden.
+    allowedStatuses = [
+      "ARRIVED_AT_FACTORY",
+      "GATE_IN_COMPLETE",
+      "TRIP_ASSIGNED",
+      "LOADING_COMPLETE",
+      "BILL_GENERATED",
+      "GATE_OUT_COMPLETE",
+      "IN_TRANSIT",
+      "ARRIVED_AT_CUSTOMER",
+      "UNLOADING_COMPLETE",
+      "RETURN_TO_FACTORY",
+      "TRIP_COMPLETE",
+    ];
   }
   // TRANSPORT_MANAGER, ADMIN, SUPERADMIN see all
 
   // Apply additional filters
   // `status` supports a single value or a comma separated list (e.g. "GATE_IN_COMPLETE,TRIP_ASSIGNED")
-  if (status) {
-    const statuses = String(status)
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
-    if (statuses.length > 1) {
-      where.status = { in: statuses };
-    } else if (statuses.length === 1) {
-      where.status = statuses[0];
-    }
+  let statuses = status
+    ? String(status).split(",").map((s) => s.trim()).filter(Boolean)
+    : [];
+  if (allowedStatuses) {
+    statuses = statuses.length
+      ? statuses.filter((s) => allowedStatuses.includes(s))
+      : allowedStatuses;
+    // Asked only for statuses outside the role's view → nothing to return
+    if (!statuses.length) statuses = ["__NONE__"];
+  }
+  if (statuses.includes("__NONE__")) {
+    where.id = "__none__";
+  } else if (statuses.length > 1) {
+    where.status = { in: statuses };
+  } else if (statuses.length === 1) {
+    where.status = statuses[0];
   }
   if (movementCategory)   where.movementCategory   = movementCategory;
   if (driverId)           where.driverId           = driverId;

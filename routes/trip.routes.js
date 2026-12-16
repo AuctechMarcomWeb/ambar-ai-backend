@@ -3,7 +3,7 @@
  *
  * Role-based endpoints:
  *   DRIVER_TRANSPORTER : arrivedAtFactory, driverStatus, addExpense, getMyActiveTrip
- *   GATE               : gateIn, gateOut
+ *   GATE               : gateIn, gateOut, gateEntry
  *   TRANSPORT_MANAGER  : acknowledgeDelay, assignToDispatch
  *   DISPATCH           : startLoading, loadingComplete
  *   HOD/EMPLOYEE/ADMIN : generateBill (account role)
@@ -18,6 +18,7 @@ import { validate } from "../middleware/validate.middleware.js";
 import {
   arrivedAtFactorySchema,
   gateInSchema,
+  gateEntrySchema,
   acknowledgeDelaySchema,
   assignToDispatchSchema,
   loadingCompleteSchema,
@@ -67,6 +68,9 @@ router.post(
   validate(gateInSchema),
   tripController.gateIn,
 );
+
+const gateAccess = authorizeRoles("GATE");
+router.post("/gate-entry", gateAccess, validate(gateEntrySchema), tripController.gateEntry);
 
 router.post(
   "/gate-out",

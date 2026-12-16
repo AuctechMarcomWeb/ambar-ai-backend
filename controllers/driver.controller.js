@@ -237,3 +237,24 @@ export const deleteDriver = asyncHandler(async (req, res) => {
 
   return ApiResponse.success(res, 200, "Driver deleted successfully.", null);
 });
+
+/* ── Gate list ───────────────────────────────
+ * Active drivers for direct gate entry. busyTrip = trip number when the
+ * driver already has an open trip (cannot take a new one).
+ */
+export const getGateDrivers = asyncHandler(async (req, res) => {
+  const [drivers, openTrips] = await Promise.all([
+    prisma.user.findMany({
+      where: { roles: { has: DRIVER_ROLE }, status: "ACTIVE" },
+      select: { id: true, userId: true, name: true, phone: true },
+      orderBy: { name: "asc" },
+    }),
+    prisma.trip.findMany({
+      where: { status: { notIn: ["TRIP_COMPLETE", "CANCELLED"] } },
+      select: { driverId: true, tripNumber: true },
+    }),
+  ]);
+  const busy = Object.fromEntries(openTrips.map((t) => [t.driverId, t.tripNumber]));
+  const data = drivers.map((d) => ({ ...d, busyTrip: busy[d.id] || null }));
+  return ApiResponse.success(res, 200, "Drivers fetched.", data);
+});

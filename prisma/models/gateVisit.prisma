@@ -1,0 +1,37 @@
+// ─────────────────────────────────────────────
+// GATE VISIT — private / guest vehicle entry & exit (no trip flow)
+// visitNumber: "GV-0001", "GV-0002"...
+// ─────────────────────────────────────────────
+
+enum GateVisitStatus {
+  INSIDE
+  EXITED
+}
+
+model GateVisit {
+  id           String          @id @default(uuid())
+  visitNumber  String          @unique // "GV-0001"
+
+  vehicleId    String?         // unused: private vehicles are not in the Vehicle master
+  vehicleRegNo String
+  vehicleType  String
+  driverName   String
+  driverMobile String?
+  businessName String
+  purpose      String?
+
+  entryAt      DateTime        @default(now())
+  entryBy      String          // FK → User.id (GATE)
+  exitAt       DateTime?
+  exitBy       String?         // FK → User.id (GATE)
+  exitNote     String?
+
+  status       GateVisitStatus @default(INSIDE)
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+
+  @@index([status])
+  @@index([vehicleRegNo])
+  @@index([entryAt])
+  @@index([exitAt])
+}

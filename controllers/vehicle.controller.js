@@ -210,3 +210,74 @@ export const permanentDeleteVehicle = asyncHandler(async (req, res) => {
   await prisma.vehicle.delete({ where: { id: req.params.id } });
   return ApiResponse.success(res, 200, "Vehicle permanently deleted.", null);
 });
+
+// "UP 32 DK 9088" / "up32-dk-9088" → "UP32DK9088"
+const normRegNo = (v) => String(v || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+
+/* ── Gate list ───────────────────────────────
+ * Active registered vehicles for the Gate entry screen, each with its open
+ * trip (if any). gateState: ARRIVED (waiting for gate-in) | ON_TRIP | AVAILABLE.
+ */
+const OPEN_TRIP = { notIn: ["TRIP_COMPLETE", "CANCELLED"] };
+
+export const getGateVehicles = asyncHandler(async (req, res) => {
+  const [vehicles, openTrips] = await Promise.all([
+    prisma.vehicle.findMany({
+      // Private (guest) vehicles do not run trips → not in the gate Registered list
+      where: {
+        isDeleted: false,
+        operationalStatus: "ACTIVE",
+        NOT: { ownershipType: { equals: "Private", mode: "insensitive" } },
+      },
+      select: {
+        id: true, vehicleId: true, registrationNumber: true, vehicleType: true,
+        ownershipType: true, ownerTransporter: true, assignedDriver: true,
+      },
+      orderBy: { registrationNumber: "asc" },
+    }),
+    prisma.trip.findMany({
+      where: { status: OPEN_TRIP },
+      select: { id: true, tripNumber: true, vehicleId: true, driverId: true, status: true },
+    }),
+  ]);
+
+  // Drivers: open-trip drivers (names) + driver master assignment (User.assignedVehicle)
+  const driverIds = [...new Set(openTrips.map((t) => t.driverId))];
+  const drivers = await prisma.user.findMany({
+    where: {
+      roles: { has: "DRIVER_TRANSPORTER" },
+      OR: [{ id: { in: driverIds } }, { assignedVehicle: { not: null }, status: "ACTIVE" }],
+    },
+    select: { id: true, name: true, phone: true, assignedVehicle: true },
+  });
+  const driverName = Object.fromEntries(drivers.map((d) => [d.id, d.name]));
+  const tripByVehicle = Object.fromEntries(openTrips.map((t) => [t.vehicleId, t]));
+  const busyDriver = Object.fromEntries(openTrips.map((t) => [t.driverId, t.tripNumber]));
+
+  // assignedVehicle may hold reg no (with/without spaces), VEH-xxxx or uuid
+  const driverByKey = {};
+  for (const d of drivers) {
+    const key = normRegNo(d.assignedVehicle);
+    if (key && !driverByKey[key]) driverByKey[key] = d;
+  }
+
+  const data = vehicles.map((v) => {
+    const trip = tripByVehicle[v.id] || null;
+    const gateState = !trip ? "AVAILABLE" : trip.status === "ARRIVED_AT_FACTORY" ? "ARRIVED" : "ON_TRIP";
+    const d =
+      driverByKey[normRegNo(v.registrationNumber)] ||
+      driverByKey[normRegNo(v.vehicleId)] ||
+      driverByKey[normRegNo(v.id)] ||
+      null;
+    return {
+      ...v,
+      gateState,
+      assignedDriverUser: d
+        ? { id: d.id, name: d.name, phone: d.phone, busyTrip: busyDriver[d.id] || null }
+        : null,
+      openTrip: trip ? { ...trip, driverName: driverName[trip.driverId] || null } : null,
+    };
+  });
+
+  return ApiResponse.success(res, 200, "Gate vehicles fetched.", data);
+});

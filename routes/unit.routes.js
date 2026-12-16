@@ -9,6 +9,9 @@ const router = Router();
 router.use(authenticate);
 const adminAccess = authorizeRoles("SUPERADMIN", "ADMIN");
 
+// Any logged-in role (TM / Dispatch / Gate / Accounts dropdowns). Must stay above "/:id".
+router.get("/active", unitController.getActiveUnits);
+
 router.post("/",          adminAccess, validate(createUnitSchema),       unitController.createUnit);
 router.get("/",           adminAccess, validate(getUnitsQuerySchema, "query"), unitController.getAllUnits);
 router.get("/:id",        adminAccess, unitController.getUnitById);
