@@ -1,10 +1,10 @@
 /**
  * Asset Category Controller
- * Saara logic yahin: create, get (all/byId/byCategoryId), update, status,
+ * All logic lives here: create, get (all/byId/byCategoryId), update, status,
  * soft delete, restore, permanent delete.
  *
- * categoryId auto-generate hota hai: "0001", "0002"...
- * Soft delete = isDeleted flag; default listing me deleted nahi aate.
+ * categoryId is auto-generated: "0001", "0002"...
+ * Soft delete = isDeleted flag; deleted records are excluded from the default listing.
  */
 
 import prisma from "../config/db.js";
@@ -61,7 +61,7 @@ export const getAllAssetCategories = asyncHandler(async (req, res) => {
 
   const where = {};
 
-  // Default: soft-deleted hide. includeDeleted=true par sab dikhao.
+  // Default: hide soft-deleted. With includeDeleted=true show everything.
   if (includeDeleted !== "true") where.isDeleted = false;
 
   // Search: name, categoryId, assetType, description
@@ -119,7 +119,7 @@ export const getAssetCategoryByCategoryId = asyncHandler(async (req, res) => {
 
 /* ────────────────────────────────────────────────
  * 4. Update
- * categoryId kabhi update nahi hota
+ * categoryId is never updated
  * ──────────────────────────────────────────────── */
 
 export const updateAssetCategory = asyncHandler(async (req, res) => {
@@ -164,7 +164,7 @@ export const updateAssetCategoryStatus = asyncHandler(async (req, res) => {
  * 6. Soft Delete / Restore / Permanent Delete
  * ──────────────────────────────────────────────── */
 
-// Soft delete — record rakha jata hai, bas flag lag jata hai
+// Soft delete — record is kept, only a flag is set
 export const softDeleteAssetCategory = asyncHandler(async (req, res) => {
   const { id } = req.params;
 
@@ -194,7 +194,7 @@ export const restoreAssetCategory = asyncHandler(async (req, res) => {
   return ApiResponse.success(res, 200, "Asset category restored successfully.", updated);
 });
 
-// Permanent delete — record hamesha ke liye hat jata hai
+// Permanent delete — record is removed for good
 export const permanentDeleteAssetCategory = asyncHandler(async (req, res) => {
   const { id } = req.params;
 

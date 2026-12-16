@@ -8,14 +8,14 @@
 enum TripStatus {
   ARRIVED_AT_FACTORY       // Driver ne factory pe arrive mark kiya
   GATE_IN_COMPLETE         // Gate-man ne gate-in kiya
-  TRIP_ASSIGNED            // Transport manager ne dispatch ko assign kiya
+  TRIP_ASSIGNED            // Transport manager assigned it to dispatch
   LOADING_COMPLETE         // Dispatch ne loading complete kiya
   BILL_GENERATED           // Account ne bill generate kiya
   GATE_OUT_COMPLETE        // Gate-man ne gate-out kiya
-  IN_TRANSIT               // Driver raste me hai
-  ARRIVED_AT_CUSTOMER      // Driver customer ke yahan pahuncha
+  IN_TRANSIT               // Driver is on the way
+  ARRIVED_AT_CUSTOMER      // Driver reached the customer
   UNLOADING_COMPLETE       // Unloading ho gayi
-  RETURN_TO_FACTORY        // Driver wapas aa raha hai
+  RETURN_TO_FACTORY        // Driver is returning
   TRIP_COMPLETE            // Trip poori ho gayi
   CANCELLED                // Cancel kar diya
 }

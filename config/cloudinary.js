@@ -1,6 +1,6 @@
 /**
  * Cloudinary configuration + upload/delete helpers.
- * Credentials optional hain — jab tak file upload feature use na ho.
+ * Credentials are optional — until the file upload feature is used.
  */
 
 import { v2 as cloudinary } from "cloudinary";
@@ -26,7 +26,7 @@ function assertConfigured() {
 }
 
 /**
- * File buffer Cloudinary par upload karo.
+ * Upload a file buffer to Cloudinary.
  * @returns {{ secureUrl, publicId, resourceType, format, bytes }}
  */
 export async function uploadFile(buffer, options = {}) {
@@ -53,7 +53,7 @@ export const uploadPdf = (buffer, folder = "documents") => uploadFile(buffer, { 
 export const uploadDocument = (buffer, folder = "documents") => uploadFile(buffer, { folder, resource_type: "raw" });
 export const uploadVideo = (buffer, folder = "videos") => uploadFile(buffer, { folder, resource_type: "video" });
 
-/** Public ID se file delete karo */
+/** Delete a file by public ID */
 export async function deleteFile(publicId, resourceType = "image") {
   assertConfigured();
   const result = await cloudinary.uploader.destroy(publicId, { resource_type: resourceType });
@@ -63,7 +63,7 @@ export async function deleteFile(publicId, resourceType = "image") {
   return result;
 }
 
-/** Purani file delete karke nayi upload karo */
+/** Delete the old file and upload the new one */
 export async function replaceFile(oldPublicId, buffer, options = {}) {
   const uploaded = await uploadFile(buffer, options);
   if (oldPublicId) {

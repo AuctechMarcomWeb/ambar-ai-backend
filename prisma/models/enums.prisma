@@ -1,5 +1,5 @@
-// Shared enums — sab masters yahin common wale
-// (module-specific enums apni model file me hain)
+// Shared enums — common to all masters
+// (module-specific enums live in their own model file)
 
 enum Gender {
   MALE

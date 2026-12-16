@@ -1,6 +1,6 @@
 /**
  * User Controller
- * Saara user-management logic yahin hai: create, list, get, update, status, delete.
+ * All user-management logic lives here: create, list, get, update, status, delete.
  */
 
 import prisma from "../config/db.js";
@@ -13,7 +13,7 @@ import { parsePagination, buildPaginationMeta } from "../utils/pagination.js";
 import { ALLOWED_SORT_FIELDS, ROLES } from "../utils/constants.js";
 import { sanitizeUser } from "./auth.controller.js";
 
-// Sensitive fields hata kar sirf safe fields return karo
+// Strip sensitive fields and return only safe fields
 const SAFE_FIELDS = { password: true, resetToken: true, resetTokenExpiry: true, passwordChangedAt: true };
 
 /* ────────────────────────────────────────────────
@@ -23,7 +23,7 @@ const SAFE_FIELDS = { password: true, resetToken: true, resetTokenExpiry: true, 
 export const createUser = asyncHandler(async (req, res) => {
   const { name, phone, email, gender, roles, status } = req.body;
 
-  // Sirf SuperAdmin SUPERADMIN role assign kar sakta hai
+  // Only a SuperAdmin can assign the SUPERADMIN role
   if (roles.includes(ROLES.SUPERADMIN) && !req.user.roles.includes(ROLES.SUPERADMIN)) {
     throw new ApiError(403, "Only a Super Admin can assign the SUPERADMIN role.");
   }
@@ -74,7 +74,7 @@ export const getAllUsers = asyncHandler(async (req, res) => {
   const { page, limit, skip, isPagination } = parsePagination(req.query);
   const safeSortBy = ALLOWED_SORT_FIELDS.includes(sortBy) ? sortBy : "createdAt";
 
-  // Filters build karo
+  // Build filters
   const where = {};
 
   if (search) {
@@ -172,7 +172,7 @@ export const getAllUsers = asyncHandler(async (req, res) => {
 });
 
 /* ────────────────────────────────────────────────
- * 2b. Dispatch Managers list (Transport Manager assign flow ke liye)
+ * 2b. Dispatch Managers list (for the Transport Manager assign flow)
  * ──────────────────────────────────────────────── */
 export const getDispatchManagers = asyncHandler(async (req, res) => {
   const users = await prisma.user.findMany({
@@ -208,7 +208,7 @@ export const getUserByUserId = asyncHandler(async (req, res) => {
 
 /* ────────────────────────────────────────────────
  * 4. Update User
- * id / userId / password / lastLoginAt kabhi update nahi hote
+ * id / userId / password / lastLoginAt are never updated
  * ──────────────────────────────────────────────── */
 
 export const updateUser = asyncHandler(async (req, res) => {
@@ -218,12 +218,12 @@ export const updateUser = asyncHandler(async (req, res) => {
   const existing = await prisma.user.findUnique({ where: { id } });
   if (!existing) throw new ApiError(404, "User not found.");
 
-  // SuperAdmin account sirf SuperAdmin modify kar sakta hai
+  // Only a SuperAdmin can modify a SuperAdmin account
   if (existing.roles.includes("SUPERADMIN") && !req.user.roles.includes("SUPERADMIN")) {
     throw new ApiError(403, "Only a Super Admin can modify another Super Admin's account.");
   }
 
-  // SUPERADMIN role assign karne ka check
+  // Check for assigning the SUPERADMIN role
   if (roles?.includes(ROLES.SUPERADMIN) && !req.user.roles.includes(ROLES.SUPERADMIN)) {
     throw new ApiError(403, "Only a Super Admin can assign the SUPERADMIN role.");
   }
@@ -263,7 +263,7 @@ export const updateUserStatus = asyncHandler(async (req, res) => {
   const existing = await prisma.user.findUnique({ where: { id } });
   if (!existing) throw new ApiError(404, "User not found.");
 
-  // Last active SuperAdmin deactivate nahi ho sakta
+  // The last active SuperAdmin cannot be deactivated
   if (status === "INACTIVE" && existing.roles.includes("SUPERADMIN")) {
     const count = await prisma.user.count({
       where: { roles: { has: "SUPERADMIN" }, status: "ACTIVE" },
@@ -293,12 +293,12 @@ export const deleteUser = asyncHandler(async (req, res) => {
   const existing = await prisma.user.findUnique({ where: { id } });
   if (!existing) throw new ApiError(404, "User not found.");
 
-  // Khud ko delete nahi kar sakta
+  // Cannot delete yourself
   if (existing.id === req.user.id) {
     throw new ApiError(409, "You cannot delete your own account.");
   }
 
-  // Last active SuperAdmin delete nahi hoga
+  // The last active SuperAdmin cannot be deleted
   if (existing.roles.includes("SUPERADMIN")) {
     const count = await prisma.user.count({
       where: { roles: { has: "SUPERADMIN" }, status: "ACTIVE" },
@@ -306,7 +306,7 @@ export const deleteUser = asyncHandler(async (req, res) => {
     if (count <= 1) throw new ApiError(409, "Cannot delete the last active Super Admin.");
   }
 
-  // Associated OTPs clean karo phir user delete
+  // Clean up associated OTPs, then delete the user
   await prisma.otp.deleteMany({ where: { userId: id } });
   await prisma.user.delete({ where: { id } });
 

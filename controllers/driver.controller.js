@@ -23,7 +23,7 @@ const DRIVER_SELECT = {
   assignedVehicle: true, driverDocuments: true,
 };
 
-// Sensitive fields exclude karo
+// Exclude sensitive fields
 const EXCLUDE_SENSITIVE = {
   password: false, resetToken: false, resetTokenExpiry: false,
   passwordChangedAt: false, fcmToken: false,
@@ -86,7 +86,7 @@ export const getAllDrivers = asyncHandler(async (req, res) => {
     roles: { has: DRIVER_ROLE },
   };
 
-  // status filter — agar "All" ya nahi diya to sab dikhao
+  // status filter — show all if "All" or not given
   if (status) {
     where.status = status;
   }

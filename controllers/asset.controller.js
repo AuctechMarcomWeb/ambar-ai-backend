@@ -19,7 +19,7 @@ const ALLOWED_SORT = [
   "status", "purchaseDate", "nextMaintenanceDate",
 ];
 
-// Populated relations — response me naam dikhao
+// Populated relations — include names in the response
 const INCLUDES = {
   assetCategory: { select: { id: true, categoryId: true, categoryName: true, assetType: true } },
   facility:      { select: { id: true, locationId: true, locationName: true, locationCode: true } },

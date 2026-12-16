@@ -1,10 +1,10 @@
 /**
  * Designation Controller
- * Saara logic yahin: create, get, update, status, soft/permanent delete.
+ * All logic lives here: create, get, update, status, soft/permanent delete.
  *
  * designationId auto-generate: "DG001", "DG002"...
- * Har designation ek Department se judi hoti hai.
- * Response me department ka naam + code bhi populate hota hai.
+ * Every designation belongs to a Department.
+ * The response also includes the department name + code.
  */
 
 import prisma from "../config/db.js";
@@ -19,7 +19,7 @@ const ALLOWED_SORT = [
   "designationId", "designationCode", "status",
 ];
 
-// Response me department populate karo
+// Populate department in the response
 const DEPARTMENT_INCLUDE = {
   department: {
     select: {
@@ -48,7 +48,7 @@ async function findDepartmentOr404(departmentId) {
 export const createDesignation = asyncHandler(async (req, res) => {
   const { designationName, designationCode, departmentId, status } = req.body;
 
-  // Department exist karta hai?
+  // Does the department exist?
   await findDepartmentOr404(departmentId);
 
   const name = designationName.trim();

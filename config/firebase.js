@@ -1,9 +1,9 @@
 /**
  * Firebase Admin SDK configuration + push notification helper.
- * Credentials optional hain — missing hone par baaki APIs normal chalti rahengi.
+ * Credentials are optional — if missing, other APIs keep working normally.
  *
- * NOTE: Abhi ek user ke paas ek hi FCM token hai.
- * Multi-device support ke liye future me alag DeviceToken model banega.
+ * NOTE: Currently each user has a single FCM token.
+ * A separate DeviceToken model will be added later for multi-device support.
  */
 
 import admin from "firebase-admin";
@@ -14,7 +14,7 @@ let configured = false;
 
 if (env.FIREBASE_PROJECT_ID && env.FIREBASE_CLIENT_EMAIL && env.FIREBASE_PRIVATE_KEY) {
   try {
-    // Env string me literal \n hota hai, use real newline banao
+    // Env string contains a literal \n; turn it into a real newline
     const privateKey = env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, "\n");
 
     firebaseApp = admin.initializeApp({
@@ -35,7 +35,7 @@ if (env.FIREBASE_PROJECT_ID && env.FIREBASE_CLIENT_EMAIL && env.FIREBASE_PRIVATE
 
 /**
  * Ek FCM token par push notification bhejo.
- * @returns {Promise<string|null>} Message ID, ya null agar skip hua
+ * @returns {Promise<string|null>} Message ID, or null if skipped
  */
 export async function sendPushNotification({ token, title, body, data = {} }) {
   if (!configured || !token) return null;

@@ -2,19 +2,21 @@ import { z } from "zod";
 const statusEnum = z.enum(["ACTIVE", "INACTIVE"]);
 
 export const createUnitSchema = z.object({
-  unitName:     z.string().trim().min(2).max(100),
-  unitSymbol:   z.string().trim().min(1).max(20).transform(v => v.toUpperCase()),
+  unitSymbol:  z.string().trim().min(1).max(20),
+  unitName:    z.string().trim().min(1).max(100),
   unitCategory: z.string().trim().max(50).optional().nullable(),
-  description:  z.string().trim().max(500).optional().nullable(),
-  status:       statusEnum.optional().default("ACTIVE"),
+  description: z.string().trim().max(500).optional().nullable(),
+  status:      statusEnum.optional().default("ACTIVE"),
 });
 
-export const updateUnitSchema = z.object({
-  unitName:     z.string().trim().min(2).max(100).optional(),
-  unitSymbol:   z.string().trim().min(1).max(20).transform(v => v?.toUpperCase()).optional(),
-  unitCategory: z.string().trim().max(50).optional().nullable(),
-  description:  z.string().trim().max(500).optional().nullable(),
-}).refine(d => Object.keys(d).length > 0, { message: "At least one field required." });
+export const updateUnitSchema = z
+  .object({
+    unitSymbol:  z.string().trim().min(1).max(20).optional(),
+    unitName:    z.string().trim().min(1).max(100).optional(),
+    unitCategory: z.string().trim().max(50).optional().nullable(),
+    description: z.string().trim().max(500).optional().nullable(),
+  })
+  .refine((d) => Object.keys(d).length > 0, { message: "At least one field required." });
 
 export const updateStatusSchema = z.object({ status: statusEnum });
 

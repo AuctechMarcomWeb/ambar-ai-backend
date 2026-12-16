@@ -1,4 +1,4 @@
-// OTP MODEL (auth ke liye — login + password reset)
+// OTP MODEL (for auth — login + password reset)
 
 model Otp {
   id          String     @id @default(uuid())

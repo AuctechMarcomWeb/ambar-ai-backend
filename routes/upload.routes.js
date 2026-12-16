@@ -8,8 +8,8 @@
  * POST /api/v1/upload/photo?folder=trips — photo upload (field: photo) — trip photos, driver etc
  * DELETE /api/v1/upload/:publicId        — Cloudinary se delete
  *
- * Sab routes authenticated hain.
- * Photo upload mobile app bhi use karega (driver trip photos etc).
+ * All routes are authenticated.
+ * Photo upload is also used by the mobile app (driver trip photos etc).
  */
 
 import multer from "multer";
