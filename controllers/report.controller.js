@@ -5,10 +5,10 @@
  *     optional: recentLimit (default 15), slaLimit (default 20) — max 100
  *
  * live   → current position (independent of range): at gate, inside, on road, by status
- * period → range me kya hua: arrived, gate-in, assigned, loaded, billed, gate-out, completed
+ * period → what happened in the range: arrived, gate-in, assigned, loaded, billed, gate-out, completed
  * sla    → currently overdue stages (owner + minutes overdue)
  * recent → latest trip activity (audit trail)
- * trend  → day-wise arrived / completed (range ke andar, max 31 din)
+ * trend  → day-wise arrived / completed (within the range, max 31 days)
  */
 import prisma from "../config/db.js";
 import { ApiError } from "../utils/ApiError.js";
@@ -59,7 +59,7 @@ export const getDashboardReport = asyncHandler(async (req, res) => {
   const { start, end, key } = resolveRange(req.query);
   const now = new Date();
   const inRange = between(start, end);
-  // "View all" screens: zyada items (max 100)
+  // "View all" screens: more items (max 100)
   const clampLimit = (v, def) => Math.min(Math.max(parseInt(v, 10) || def, 1), 100);
   const recentLimit = clampLimit(req.query.recentLimit, 15);
   const slaLimit = clampLimit(req.query.slaLimit, 20);
@@ -205,5 +205,134 @@ export const getDashboardReport = asyncHandler(async (req, res) => {
     },
     recent,
     trend: days,
+  });
+});
+
+/* ══════════════════════════════════════════════════════════════
+ * Director overview — GET /api/v1/reports/director?range=today|7d|30d
+ * Extra oversight data on top of /reports/dashboard:
+ *   stages    → avg time + SLA breach per stage / team (trips finished that stage in range)
+ *   team      → who did how much (trip log actions in range, top 10)
+ *   customers → top customers by vehicles dispatched (gate-out in range, top 5)
+ *   delays    → delay reasons recorded in range (latest 10)
+ *   expenses  → driver expenses in range, top 5 by description
+ *   masters   → active users by role, vehicles, customers
+ * ══════════════════════════════════════════════════════════════ */
+const STAGES = [
+  { key: "gate",     stage: "Gate wait",   owner: "Gate",              from: "arrivedAtFactoryAt", to: "gateInAt",        limit: 30 },
+  { key: "assign",   stage: "Allocation",  owner: "Transport Manager", from: "gateInAt",           to: "assignedAt",      limit: 30 },
+  { key: "loading",  stage: "Loading",     owner: "Dispatch",          from: "assignedAt",         to: "loadingAt",       limit: 180 },
+  { key: "billing",  stage: "Billing",     owner: "Accounts",          from: "loadingAt",          to: "billGeneratedAt", limit: 30 },
+  { key: "exit",     stage: "Gate exit",   owner: "Gate",              from: "billGeneratedAt",    to: "gateOutAt",       limit: 30 },
+  { key: "delivery", stage: "Delivery round trip", owner: "Driver",    from: "gateOutAt",          to: "tripCompleteAt",  limit: null },
+];
+
+export const getDirectorReport = asyncHandler(async (req, res) => {
+  const { start, end, key } = resolveRange(req.query);
+  const inRange = between(start, end);
+
+  const [stageTrips, logGroups, customerGroups, delayTrips, expenseGroups, userGroups, vehicleCount, customerCount] =
+    await Promise.all([
+      // Every trip that finished at least one stage in the range
+      prisma.trip.findMany({
+        where: { OR: STAGES.map((s) => ({ [s.to]: inRange })) },
+        select: Object.fromEntries(
+          [...new Set(STAGES.flatMap((s) => [s.from, s.to]))].map((f) => [f, true]),
+        ),
+      }),
+      prisma.tripLog.groupBy({
+        by: ["performedBy"],
+        where: { performedAt: inRange },
+        _count: { _all: true },
+        orderBy: { _count: { performedBy: "desc" } },
+        take: 10,
+      }),
+      prisma.trip.groupBy({
+        by: ["customerId"],
+        where: { gateOutAt: inRange, customerId: { not: null } },
+        _count: { _all: true },
+        orderBy: { _count: { customerId: "desc" } },
+        take: 5,
+      }),
+      prisma.trip.findMany({
+        where: { delayAcknowledgedAt: inRange, delayReason: { not: null } },
+        select: { id: true, tripNumber: true, vehicleRegNo: true, status: true, delayReason: true, delayAcknowledgedAt: true },
+        orderBy: { delayAcknowledgedAt: "desc" },
+        take: 10,
+      }),
+      prisma.tripExpense.groupBy({
+        by: ["description"],
+        where: { expenseDate: inRange },
+        _sum: { amount: true },
+        _count: { _all: true },
+        orderBy: { _sum: { amount: "desc" } },
+        take: 5,
+      }),
+      prisma.user.findMany({ where: { status: "ACTIVE" }, select: { roles: true } }),
+      prisma.vehicle.count({ where: { isDeleted: false } }),
+      prisma.customer.count({ where: { isDeleted: false, status: "ACTIVE" } }),
+    ]);
+
+  // ── stages: avg minutes + breach count for trips that finished the stage in range
+  const stages = STAGES.map((s) => {
+    const durations = stageTrips
+      .filter((t) => t[s.from] && t[s.to] && t[s.to] >= start && t[s.to] <= end)
+      .map((t) => Math.max(0, Math.round((new Date(t[s.to]) - new Date(t[s.from])) / 60000)));
+    const count = durations.length;
+    const avgMinutes = count ? Math.round(durations.reduce((a, b) => a + b, 0) / count) : 0;
+    const breached = s.limit ? durations.filter((m) => m > s.limit).length : 0;
+    return {
+      key: s.key, stage: s.stage, owner: s.owner, limit: s.limit,
+      count, avgMinutes,
+      maxMinutes: count ? Math.max(...durations) : 0,
+      breached,
+      onTimePct: s.limit && count ? Math.round(((count - breached) / count) * 100) : null,
+    };
+  });
+
+  // ── names for team + customers
+  const userIds = logGroups.map((g) => g.performedBy).filter(Boolean);
+  const customerIds = customerGroups.map((g) => g.customerId).filter(Boolean);
+  const [users, customers] = await Promise.all([
+    userIds.length
+      ? prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true, roles: true } })
+      : [],
+    customerIds.length
+      ? prisma.customer.findMany({ where: { id: { in: customerIds } }, select: { id: true, partyName: true } })
+      : [],
+  ]);
+  const userMap = Object.fromEntries(users.map((u) => [u.id, u]));
+  const customerMap = Object.fromEntries(customers.map((c) => [c.id, c]));
+
+  const roleCounts = {};
+  userGroups.forEach((u) => (u.roles || []).forEach((r) => { roleCounts[r] = (roleCounts[r] || 0) + 1; }));
+
+  return ApiResponse.success(res, 200, "Director report fetched.", {
+    range: { key, startDate: start, endDate: end },
+    generatedAt: new Date(),
+    stages,
+    team: logGroups.map((g) => ({
+      userId: g.performedBy,
+      name: userMap[g.performedBy]?.name || "Unknown",
+      roles: userMap[g.performedBy]?.roles || [],
+      actions: g._count._all,
+    })),
+    customers: customerGroups.map((g) => ({
+      customerId: g.customerId,
+      name: customerMap[g.customerId]?.partyName || "Unknown",
+      dispatched: g._count._all,
+    })),
+    delays: delayTrips,
+    expenses: expenseGroups.map((g) => ({
+      description: g.description,
+      total: g._sum.amount || 0,
+      count: g._count._all,
+    })),
+    masters: {
+      activeUsers: userGroups.length,
+      usersByRole: roleCounts,
+      vehicles: vehicleCount,
+      customers: customerCount,
+    },
   });
 });
