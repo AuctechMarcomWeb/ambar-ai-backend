@@ -42,47 +42,46 @@ async function addLog(tx, tripId, action, performedBy, note = null, photoUrl = n
   });
 }
 
-// ── Populate user info for logs
-async function populateTrip(trip) {
-  if (!trip) return null;
+// ── Populate users / vehicle / company / customer for many trips at once.
+// 4 queries in total (not 4 per trip), so lists stay fast as trips grow.
+const USER_FIELDS = ["driverId", "gateInBy", "assignedBy", "dispatchManagerId", "loadingBy", "billGeneratedBy", "gateOutBy", "createdBy"];
+const uniq = (arr) => [...new Set(arr.filter(Boolean))];
 
-  const userIds = [
-    trip.driverId, trip.gateInBy, trip.assignedBy,
-    trip.dispatchManagerId, trip.loadingBy, trip.billGeneratedBy,
-    trip.gateOutBy, trip.createdBy,
-    // Log performers
-    ...((trip.logs || []).map((l) => l.performedBy)),
-  ].filter(Boolean);
+async function populateTrips(trips) {
+  const list = (trips || []).filter(Boolean);
+  if (!list.length) return [];
 
-  const uniqueIds = [...new Set(userIds)];
-  const users = uniqueIds.length
-    ? await prisma.user.findMany({
-        where: { id: { in: uniqueIds } },
-        select: { id: true, userId: true, empId: true, name: true, roles: true },
-      })
-    : [];
+  const userIds     = uniq(list.flatMap((t) => [...USER_FIELDS.map((f) => t[f]), ...(t.logs || []).map((l) => l.performedBy)]));
+  const vehicleIds  = uniq(list.map((t) => t.vehicleId));
+  const companyIds  = uniq(list.map((t) => t.companyId));
+  const customerIds = uniq(list.map((t) => t.customerId));
 
-  const userMap = Object.fromEntries(users.map((u) => [u.id, u]));
-
-  // Vehicle info
-  const vehicle = trip.vehicleId
-    ? await prisma.vehicle.findUnique({
-        where: { id: trip.vehicleId },
-        select: { id: true, vehicleId: true, registrationNumber: true, vehicleType: true, make: true },
-      })
-    : null;
-
-  // Company, Customer
-  const [company, customer] = await Promise.all([
-    trip.companyId  ? prisma.company.findUnique({ where: { id: trip.companyId },  select: { id: true, companyId: true, companyName: true } }) : null,
-    trip.customerId ? prisma.customer.findUnique({ where: { id: trip.customerId }, select: { id: true, partyCode: true, partyName: true, mobileNumber: true } }) : null,
+  const [users, vehicles, companies, customers] = await Promise.all([
+    userIds.length
+      ? prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, userId: true, empId: true, name: true, roles: true } })
+      : [],
+    vehicleIds.length
+      ? prisma.vehicle.findMany({ where: { id: { in: vehicleIds } }, select: { id: true, vehicleId: true, registrationNumber: true, vehicleType: true, make: true } })
+      : [],
+    companyIds.length
+      ? prisma.company.findMany({ where: { id: { in: companyIds } }, select: { id: true, companyId: true, companyName: true } })
+      : [],
+    customerIds.length
+      ? prisma.customer.findMany({ where: { id: { in: customerIds } }, select: { id: true, partyCode: true, partyName: true, mobileNumber: true } })
+      : [],
   ]);
 
-  return {
+  const byId = (rows) => Object.fromEntries(rows.map((r) => [r.id, r]));
+  const userMap = byId(users);
+  const vehicleMap = byId(vehicles);
+  const companyMap = byId(companies);
+  const customerMap = byId(customers);
+
+  return list.map((trip) => ({
     ...trip,
-    vehicle,
-    company,
-    customer,
+    vehicle:         vehicleMap[trip.vehicleId]       || null,
+    company:         companyMap[trip.companyId]       || null,
+    customer:        customerMap[trip.customerId]     || null,
     driver:          userMap[trip.driverId]          || null,
     gateInUser:      userMap[trip.gateInBy]          || null,
     assignedByUser:  userMap[trip.assignedBy]        || null,
@@ -95,7 +94,14 @@ async function populateTrip(trip) {
       ...log,
       performer: userMap[log.performedBy] || { id: log.performedBy, name: "Unknown" },
     })),
-  };
+  }));
+}
+
+// Single trip (used after each action)
+async function populateTrip(trip) {
+  if (!trip) return null;
+  const [populated] = await populateTrips([trip]);
+  return populated;
 }
 
 
@@ -480,18 +486,22 @@ export const gateOut = asyncHandler(async (req, res) => {
   if (!trip) throw new ApiError(404, "Trip not found.");
   if (trip.status !== "BILL_GENERATED") throw new ApiError(400, `Cannot Gate-Out. Bill must be generated first. Status: ${trip.status}`);
 
+  // Gate exit starts the customer trip: no separate "Start Transit" by driver.
+  const now = new Date();
   const updated = await prisma.$transaction(async (tx) => {
     const t = await tx.trip.update({
       where: { id: tripId },
       data: {
-        gateOutBy:  userId,
-        gateOutAt:  new Date(),
-        status:     "GATE_OUT_COMPLETE",
-        updatedAt:  new Date(),
+        gateOutBy:   userId,
+        gateOutAt:   now,
+        inTransitAt: now,
+        status:      "IN_TRANSIT",
+        updatedAt:   now,
       },
     });
 
     await addLog(tx, tripId, "GATE_OUT", userId, note || `Gate-Out: Bill ${trip.billNumber}`);
+    await addLog(tx, tripId, "IN_TRANSIT", userId, "Trip to customer started at gate exit");
 
     return t;
   });
@@ -509,29 +519,32 @@ export const updateDriverStatus = asyncHandler(async (req, res) => {
   if (!trip) throw new ApiError(404, "Trip not found.");
   if (trip.driverId !== driverId) throw new ApiError(403, "This trip is not yours.");
 
-  // Status transition map
+  // Status transition map. Gate-out already sets IN_TRANSIT, and unloading
+  // done moves straight to RETURN_TO_FACTORY (no "Start Transit" / "Departed
+  // from Site" buttons). `from` also lists the old in-between statuses so
+  // trips created before this change can still move on.
   const transitions = {
-    IN_TRANSIT:            { from: "GATE_OUT_COMPLETE",    to: "IN_TRANSIT",           logAction: "IN_TRANSIT" },
-    ARRIVED_AT_CUSTOMER:   { from: "IN_TRANSIT",           to: "ARRIVED_AT_CUSTOMER",  logAction: "ARRIVED_AT_CUSTOMER" },
-    UNLOADING_COMPLETE:    { from: "ARRIVED_AT_CUSTOMER",  to: "UNLOADING_COMPLETE",   logAction: "UNLOADING_COMPLETE",  photoRequired: true },
-    RETURN_TO_FACTORY:     { from: "UNLOADING_COMPLETE",   to: "RETURN_TO_FACTORY",    logAction: "RETURN_TO_FACTORY" },
-    ARRIVED_AT_FACTORY_FINAL: { from: "RETURN_TO_FACTORY", to: "TRIP_COMPLETE",        logAction: "TRIP_COMPLETE" },
+    IN_TRANSIT:            { from: ["GATE_OUT_COMPLETE"],                    to: "IN_TRANSIT",          logAction: "IN_TRANSIT" },
+    ARRIVED_AT_CUSTOMER:   { from: ["IN_TRANSIT", "GATE_OUT_COMPLETE"],      to: "ARRIVED_AT_CUSTOMER", logAction: "ARRIVED_AT_CUSTOMER" },
+    UNLOADING_COMPLETE:    { from: ["ARRIVED_AT_CUSTOMER"],                  to: "RETURN_TO_FACTORY",   logAction: "UNLOADING_COMPLETE", photoRequired: true, alsoLog: "RETURN_TO_FACTORY" },
+    RETURN_TO_FACTORY:     { from: ["UNLOADING_COMPLETE"],                   to: "RETURN_TO_FACTORY",   logAction: "RETURN_TO_FACTORY" },
+    ARRIVED_AT_FACTORY_FINAL: { from: ["RETURN_TO_FACTORY", "UNLOADING_COMPLETE"], to: "TRIP_COMPLETE", logAction: "TRIP_COMPLETE" },
   };
 
   const transition = transitions[action];
   if (!transition) throw new ApiError(400, "Invalid action.");
-  if (trip.status !== transition.from) {
-    throw new ApiError(400, `Cannot perform "${action}" at status: ${trip.status}. Expected: ${transition.from}`);
+  if (!transition.from.includes(trip.status)) {
+    throw new ApiError(400, `Cannot perform "${action}" at status: ${trip.status}. Expected: ${transition.from.join(" / ")}`);
   }
   if (transition.photoRequired && !photo) throw new ApiError(400, "Photo is required for this action.");
 
   // Data to update per action
   const dataMap = {
     IN_TRANSIT:            { inTransitAt: new Date() },
-    ARRIVED_AT_CUSTOMER:   { arrivedAtCustomerAt: new Date() },
-    UNLOADING_COMPLETE:    { unloadingAt: new Date(), unloadingPhoto: photo, unloadingRemark: note },
+    ARRIVED_AT_CUSTOMER:   { arrivedAtCustomerAt: new Date(), ...(trip.inTransitAt ? {} : { inTransitAt: new Date() }) },
+    UNLOADING_COMPLETE:    { unloadingAt: new Date(), unloadingPhoto: photo, unloadingRemark: note, returnToFactoryAt: new Date() },
     RETURN_TO_FACTORY:     { returnToFactoryAt: new Date() },
-    ARRIVED_AT_FACTORY_FINAL: { tripCompleteAt: new Date() },
+    ARRIVED_AT_FACTORY_FINAL: { tripCompleteAt: new Date(), ...(trip.returnToFactoryAt ? {} : { returnToFactoryAt: new Date() }) },
   };
 
   const updated = await prisma.$transaction(async (tx) => {
@@ -545,6 +558,9 @@ export const updateDriverStatus = asyncHandler(async (req, res) => {
     });
 
     await addLog(tx, tripId, transition.logAction, driverId, note, photo);
+    if (transition.alsoLog) {
+      await addLog(tx, tripId, transition.alsoLog, driverId, "Departed from site, returning to factory");
+    }
 
     return t;
   });
@@ -677,7 +693,7 @@ export const getTrips = asyncHandler(async (req, res) => {
   ]);
 
   // Lightweight populate (no full relation loading for list)
-  const populated = await Promise.all(trips.map(populateTrip));
+  const populated = await populateTrips(trips);
 
   return ApiResponse.success(res, 200, "Trips fetched successfully.", populated, {
     pagination: buildPaginationMeta({ isPagination, totalRecords: total, page, limit }),

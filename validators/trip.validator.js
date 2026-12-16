@@ -15,7 +15,7 @@ export const gateInSchema = z.object({
   companyId:        z.string().uuid("Company required"),
   customerId:       z.string().uuid("Customer required"),
   movementCategory: z.enum(["INLOADING", "OUTLOADING"]),
-  gateInPhoto:      z.string().url("Gate-in photo required"),
+  gateInPhoto:      z.string().url("Invalid photo URL").optional().nullable(), // optional
   note:             z.string().trim().max(500).optional().nullable(),
 });
 
@@ -26,7 +26,7 @@ export const gateEntrySchema = z.object({
   companyId:        z.string().uuid("Company required"),
   customerId:       z.string().uuid("Customer required"),
   movementCategory: z.enum(["INLOADING", "OUTLOADING"]),
-  gateInPhoto:      z.string().url("Gate-in photo required"),
+  gateInPhoto:      z.string().url("Invalid photo URL").optional().nullable(), // optional
   note:             z.string().trim().max(500).optional().nullable(),
 });
 
