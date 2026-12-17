@@ -10,11 +10,15 @@ import app from "./app.js";
 // ── Optional integrations (loaded for side effects) ──
 import "./config/cloudinary.js";
 import "./config/firebase.js";
+import { initializeFCM } from "./services/fcm.service.js";
 
 async function bootstrap() {
   try {
     // Verify DB before binding the port
     await connectDatabase();
+
+    // Initialize Firebase Cloud Messaging
+    initializeFCM();
 
     const server = app.listen(env.PORT, () => {
       console.log(

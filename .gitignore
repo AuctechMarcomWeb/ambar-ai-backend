@@ -2,7 +2,7 @@
 node_modules/
 
 # Environment variables (NEVER commit)
-
+.env
 .env.local
 .env.production
 .env.staging

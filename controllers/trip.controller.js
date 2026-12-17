@@ -20,6 +20,17 @@ import { ApiResponse } from "../utils/ApiResponse.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { parsePagination, buildPaginationMeta } from "../utils/pagination.js";
 import { nextTripNumber } from "../utils/generateTripNumber.js";
+import {
+  notifyArrivedAtFactory,
+  notifyGateInComplete,
+  notifyTripAssigned,
+  notifyLoadingComplete,
+  notifyBillGenerated,
+  notifyGateOutComplete,
+  notifyDelayAcknowledged,
+  notifyExpenseAdded,
+  notifyTripCompleted,
+} from "../services/tripNotification.service.js";
 
 // ── Trip with populated fields
 const TRIP_INCLUDE = {
@@ -150,6 +161,15 @@ export const arrivedAtFactory = asyncHandler(async (req, res) => {
   });
 
   const populated = await populateTrip({ ...trip, logs: [], expenses: [] });
+
+  // ✅ Send notifications to GATE users
+  try {
+    await notifyArrivedAtFactory(populated, req.user.name);
+  } catch (error) {
+    console.error("Notification error:", error);
+    // Don't block the response if notification fails
+  }
+
   return ApiResponse.success(res, 201, `Trip ${tripNumber} started. Waiting for Gate-In.`, populated);
 });
 
@@ -187,6 +207,14 @@ export const gateIn = asyncHandler(async (req, res) => {
   });
 
   const populated = await populateTrip({ ...updated, logs: [], expenses: [] });
+
+  // ✅ Send notifications to TRANSPORT_MANAGER users
+  try {
+    await notifyGateInComplete(populated, req.user.name);
+  } catch (error) {
+    console.error("Notification error:", error);
+  }
+
   return ApiResponse.success(res, 200, "Gate-In complete. Trip now visible to Transport Manager.", populated);
 });
 
@@ -283,6 +311,15 @@ export const acknowledgeDelay = asyncHandler(async (req, res) => {
     await addLog(tx, tripId, "ACKNOWLEDGE_DELAY", userId, delayReason);
   });
 
+  // ✅ Notify managers about delay
+  try {
+    const trip = await prisma.trip.findUnique({ where: { id: tripId }, include: TRIP_INCLUDE });
+    const populated = await populateTrip(trip);
+    await notifyDelayAcknowledged(populated, req.user.name, delayReason);
+  } catch (error) {
+    console.error("Notification error:", error);
+  }
+
   return ApiResponse.success(res, 200, "Delay acknowledged.", null);
 });
 
@@ -341,6 +378,14 @@ export const assignToDispatch = asyncHandler(async (req, res) => {
   });
 
   const populated = await populateTrip({ ...updated, logs: [], expenses: [] });
+
+  // ✅ Notify assigned DISPATCH manager
+  try {
+    await notifyTripAssigned(populated, req.user.name, dispatchManagerId);
+  } catch (error) {
+    console.error("Notification error:", error);
+  }
+
   return ApiResponse.success(res, 200, "Trip assigned to Dispatch Manager.", populated);
 });
 
@@ -436,6 +481,14 @@ export const loadingComplete = asyncHandler(async (req, res) => {
   });
 
   const populated = await populateTrip({ ...updated, logs: [], expenses: [] });
+
+  // ✅ Notify ACCOUNT users
+  try {
+    await notifyLoadingComplete(populated, req.user.name);
+  } catch (error) {
+    console.error("Notification error:", error);
+  }
+
   return ApiResponse.success(res, 200, "Loading complete. Waiting for Bill generation.", populated);
 });
 
@@ -474,6 +527,14 @@ export const generateBill = asyncHandler(async (req, res) => {
   });
 
   const populated = await populateTrip({ ...updated, logs: [], expenses: [] });
+
+  // ✅ Notify GATE users
+  try {
+    await notifyBillGenerated(populated, req.user.name);
+  } catch (error) {
+    console.error("Notification error:", error);
+  }
+
   return ApiResponse.success(res, 200, "Bill generated. Ready for Gate-Out.", populated);
 });
 
@@ -507,6 +568,14 @@ export const gateOut = asyncHandler(async (req, res) => {
   });
 
   const populated = await populateTrip({ ...updated, logs: [], expenses: [] });
+
+  // ✅ Notify driver and transport managers
+  try {
+    await notifyGateOutComplete(populated, req.user.name);
+  } catch (error) {
+    console.error("Notification error:", error);
+  }
+
   return ApiResponse.success(res, 200, "Gate-Out complete. Driver is now In Transit.", populated);
 });
 
@@ -600,6 +669,15 @@ export const addExpense = asyncHandler(async (req, res) => {
 
     return e;
   });
+
+  // ✅ Notify managers about expense
+  try {
+    const tripData = await prisma.trip.findUnique({ where: { id: tripId }, include: TRIP_INCLUDE });
+    const populated = await populateTrip(tripData);
+    await notifyExpenseAdded(populated, req.user.name, expense);
+  } catch (error) {
+    console.error("Notification error:", error);
+  }
 
   return ApiResponse.success(res, 201, "Expense added.", expense);
 });

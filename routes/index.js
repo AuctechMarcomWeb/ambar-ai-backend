@@ -24,6 +24,7 @@ import materialRoutes from "./material.routes.js";
 import unitRoutes from "./unit.routes.js";
 import reportRoutes from "./report.routes.js";
 import gateVisitRoutes from "./gateVisit.routes.js";
+import notificationRoutes from "./notification.routes.js";
 import prisma from "../config/db.js";
 
 const router = Router();
@@ -69,5 +70,6 @@ router.use("/materials", materialRoutes);
 router.use("/units", unitRoutes);
 router.use("/reports", reportRoutes);
 router.use("/gate-visits", gateVisitRoutes);
+router.use("/notifications", notificationRoutes);
 
 export default router;
