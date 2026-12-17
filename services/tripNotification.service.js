@@ -1,7 +1,5 @@
-import { PrismaClient } from "../generated/prisma/index.js";
+import prisma from "../config/db.js";
 import { createNotification, createBulkNotifications } from "./notification.service.js";
-
-const prisma = new PrismaClient();
 
 /**
  * Get users by role
@@ -170,7 +168,7 @@ export const notifyBillGenerated = async (trip, accountUserName) => {
  */
 export const notifyGateOutComplete = async (trip, gateUserName) => {
   // Notify driver
-  await createNotification({
+  if (trip.driverId) await createNotification({
     userId: trip.driverId,
     type: "GATE_OUT_COMPLETE",
     title: "🚚 Gate-Out Completed",
@@ -279,10 +277,8 @@ export const notifyExpenseAdded = async (trip, driverName, expense) => {
 export const notifyTripCompleted = async (trip, driverName) => {
   const userIds = [];
 
-  const managerIds = await getUsersByRole("TRANSPORT_MANAGER");
-  const accountIds = await getUsersByRole("ACCOUNT");
-
-  userIds.push(...managerIds, ...accountIds);
+  // One query; a user holding both roles is returned once
+  userIds.push(...(await getUsersByRole(["TRANSPORT_MANAGER", "ACCOUNT"])));
 
   if (userIds.length === 0) {
     console.log("⚠️  No users found for trip completion notification");

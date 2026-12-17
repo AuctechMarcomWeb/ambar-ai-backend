@@ -1,197 +1,183 @@
-import admin from "firebase-admin";
-import { PrismaClient } from "../generated/prisma/index.js";
+/**
+ * FCM push sender. Firebase itself is initialised once in config/firebase.js.
+ *
+ * Every function here is safe to call when Firebase is not configured:
+ * it returns "not sent" and never throws, so a push failure can never
+ * break the API request that triggered it.
+ */
 
-const prisma = new PrismaClient();
+import prisma from "../config/db.js";
+import { getMessaging, isFirebaseConfigured } from "../config/firebase.js";
 
-// Initialize Firebase Admin (should be done once in app.js or index.js)
-// This is a reference implementation
-let fcmInitialized = false;
+// Must match the channel created by the mobile app (MainApplication.kt / firebase.json)
+export const ANDROID_CHANNEL_ID = "amber_alerts";
 
-export const initializeFCM = () => {
-  if (fcmInitialized) return;
+// FCM accepts at most 500 messages per sendEach() call
+const FCM_BATCH_SIZE = 500;
 
-  try {
-    // Check if already initialized
-    if (admin.apps.length === 0) {
-      const serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT || "{}");
-      
-      if (!serviceAccount.project_id) {
-        console.warn("⚠️  Firebase credentials not configured. Push notifications disabled.");
-        return;
-      }
+// Errors meaning the token is dead and should be removed from the user
+const INVALID_TOKEN_CODES = new Set([
+  "messaging/invalid-registration-token",
+  "messaging/registration-token-not-registered",
+]);
 
-      admin.initializeApp({
-        credential: admin.credential.cert(serviceAccount),
-      });
-      
-      fcmInitialized = true;
-      console.log("✅ Firebase Admin SDK initialized");
-    }
-  } catch (error) {
-    console.error("❌ Firebase initialization error:", error.message);
-  }
-};
+/** FCM `data` values must all be strings. */
+const toStringData = (data = {}) =>
+  Object.fromEntries(
+    Object.entries(data)
+      .filter(([, v]) => v !== undefined && v !== null)
+      .map(([k, v]) => [k, typeof v === "string" ? v : JSON.stringify(v)])
+  );
 
 /**
- * Send FCM push notification to a single user
- * @param {string} userId - User ID
- * @param {object} notification - { title, body, data }
- * @returns {Promise<boolean>}
+ * Build one FCM message.
+ * @param {string} token
+ * @param {{ title: string, body: string, data?: object, priority?: string }} payload
  */
-export const sendPushNotification = async (userId, notification) => {
-  try {
-    // Get user's FCM token
-    const user = await prisma.user.findUnique({
-      where: { id: userId },
-      select: { fcmToken: true, name: true },
-    });
-
-    if (!user?.fcmToken) {
-      console.log(`📵 No FCM token for user ${userId}`);
-      return false;
-    }
-
-    if (!fcmInitialized || admin.apps.length === 0) {
-      console.warn("⚠️  FCM not initialized. Skipping push notification.");
-      return false;
-    }
-
-    const message = {
+const buildMessage = (token, { title, body, data, priority }) => {
+  const urgent = priority === "HIGH" || priority === "URGENT";
+  return {
+    token,
+    notification: { title, body },
+    data: toStringData(data),
+    android: {
+      priority: urgent ? "high" : "normal",
       notification: {
-        title: notification.title,
-        body: notification.body,
+        channelId: ANDROID_CHANNEL_ID,
+        sound: "default",
       },
-      data: notification.data || {},
-      token: user.fcmToken,
-      android: {
-        priority: "high",
-        notification: {
-          sound: "default",
-          channelId: "default",
-        },
-      },
-      apns: {
-        payload: {
-          aps: {
-            sound: "default",
-            badge: 1,
-          },
-        },
-      },
-    };
+    },
+    apns: {
+      headers: { "apns-priority": urgent ? "10" : "5" },
+      payload: { aps: { sound: "default" } },
+    },
+  };
+};
 
-    const response = await admin.messaging().send(message);
-    console.log(`✅ Push notification sent to ${user.name}:`, response);
-    return true;
-  } catch (error) {
-    console.error("❌ FCM send error:", error.message);
-    
-    // Handle invalid token errors
-    if (error.code === "messaging/invalid-registration-token" ||
-        error.code === "messaging/registration-token-not-registered") {
-      // Clear invalid FCM token
-      await prisma.user.update({
-        where: { id: userId },
-        data: { fcmToken: null },
-      });
-      console.log(`🗑️  Cleared invalid FCM token for user ${userId}`);
-    }
-    
-    throw error;
+const clearDeadTokens = async (tokens) => {
+  if (!tokens.length) return;
+  try {
+    const { count } = await prisma.user.updateMany({
+      where: { fcmToken: { in: tokens } },
+      data: { fcmToken: null },
+    });
+    if (count) console.log(`FCM: cleared ${count} invalid token(s).`);
+  } catch (err) {
+    console.error("FCM: failed to clear invalid tokens:", err.message);
   }
 };
 
 /**
- * Send push notifications to multiple users
- * @param {string[]} userIds - Array of user IDs
- * @param {object} notification - { title, body, data }
- * @returns {Promise<number>} - Number of successful sends
+ * Send pushes to many users, each with their own payload.
+ *
+ * @param {Array<{ userId: string, title: string, body: string, data?: object, priority?: string }>} items
+ * @returns {Promise<Map<string, { sent: boolean, error: string|null }>>} result keyed by userId
  */
-export const sendBulkPushNotifications = async (userIds, notification) => {
-  if (!fcmInitialized || admin.apps.length === 0) {
-    console.warn("⚠️  FCM not initialized. Skipping bulk push notifications.");
-    return 0;
+export const sendPushToUsers = async (items) => {
+  const results = new Map();
+  const list = (items || []).filter((i) => i?.userId);
+  for (const item of list) results.set(item.userId, { sent: false, error: null });
+  if (!list.length) return results;
+
+  const messaging = getMessaging();
+  if (!messaging) {
+    for (const r of results.values()) r.error = "FCM not configured";
+    return results;
   }
 
   const users = await prisma.user.findMany({
-    where: {
-      id: { in: userIds },
-      fcmToken: { not: null },
-    },
-    select: { id: true, fcmToken: true, name: true },
+    where: { id: { in: list.map((i) => i.userId) }, fcmToken: { not: null }, status: "ACTIVE" },
+    select: { id: true, fcmToken: true },
   });
+  const tokenByUser = new Map(users.map((u) => [u.id, u.fcmToken]));
 
-  if (users.length === 0) {
-    console.log("📵 No users with FCM tokens found");
-    return 0;
+  // One message per user that has a token; same device token is only pushed once
+  const seenTokens = new Set();
+  const outgoing = [];
+  for (const item of list) {
+    const token = tokenByUser.get(item.userId);
+    if (!token) {
+      results.get(item.userId).error = "No FCM token";
+      continue;
+    }
+    if (seenTokens.has(token)) {
+      results.get(item.userId).error = "Duplicate device token";
+      continue;
+    }
+    seenTokens.add(token);
+    outgoing.push({ userId: item.userId, token, message: buildMessage(token, item) });
   }
 
-  const tokens = users.map((u) => u.fcmToken);
-
-  try {
-    const message = {
-      notification: {
-        title: notification.title,
-        body: notification.body,
-      },
-      data: notification.data || {},
-      tokens,
-      android: {
-        priority: "high",
-        notification: {
-          sound: "default",
-          channelId: "default",
-        },
-      },
-    };
-
-    const response = await admin.messaging().sendEachForMulticast(message);
-    console.log(`✅ Bulk push: ${response.successCount}/${tokens.length} sent`);
-    
-    // Handle failed tokens
-    if (response.failureCount > 0) {
-      const failedTokens = [];
+  const deadTokens = [];
+  for (let i = 0; i < outgoing.length; i += FCM_BATCH_SIZE) {
+    const batch = outgoing.slice(i, i + FCM_BATCH_SIZE);
+    try {
+      const response = await messaging.sendEach(batch.map((b) => b.message));
       response.responses.forEach((resp, idx) => {
-        if (!resp.success) {
-          failedTokens.push({ userId: users[idx].id, error: resp.error.code });
+        const { userId, token } = batch[idx];
+        if (resp.success) {
+          results.set(userId, { sent: true, error: null });
+        } else {
+          const code = resp.error?.code || "unknown";
+          results.set(userId, { sent: false, error: `${code}: ${resp.error?.message || ""}`.slice(0, 500) });
+          if (INVALID_TOKEN_CODES.has(code)) deadTokens.push(token);
         }
       });
-      
-      // Clear invalid tokens
-      for (const failed of failedTokens) {
-        if (failed.error === "messaging/invalid-registration-token" ||
-            failed.error === "messaging/registration-token-not-registered") {
-          await prisma.user.update({
-            where: { id: failed.userId },
-            data: { fcmToken: null },
-          });
-        }
+    } catch (err) {
+      console.error("FCM sendEach error:", err.message);
+      for (const { userId } of batch) {
+        results.set(userId, { sent: false, error: String(err.message).slice(0, 500) });
       }
     }
-    
-    return response.successCount;
-  } catch (error) {
-    console.error("❌ Bulk FCM error:", error.message);
-    return 0;
   }
+
+  await clearDeadTokens(deadTokens);
+
+  const sentCount = [...results.values()].filter((r) => r.sent).length;
+  if (outgoing.length) console.log(`FCM: ${sentCount}/${outgoing.length} push(es) delivered to FCM.`);
+
+  return results;
 };
 
 /**
- * Update user's FCM token
- * @param {string} userId - User ID
- * @param {string} fcmToken - New FCM token
+ * Send a push to one user.
+ * @returns {Promise<{ sent: boolean, error: string|null }>}
  */
-export const updateFCMToken = async (userId, fcmToken) => {
-  await prisma.user.update({
-    where: { id: userId },
-    data: { fcmToken },
-  });
-  console.log(`📲 FCM token updated for user ${userId}`);
+export const sendPushNotification = async (userId, payload) => {
+  const results = await sendPushToUsers([{ userId, ...payload }]);
+  return results.get(userId) || { sent: false, error: "No user" };
 };
 
+/**
+ * Save a device token for a user.
+ * A physical device belongs to one logged-in user at a time, so the same token
+ * is removed from any other account first (prevents user B getting user A's pushes).
+ *
+ * @param {string} userId
+ * @param {string|null} fcmToken  null/empty clears the token
+ */
+export const updateFCMToken = async (userId, fcmToken) => {
+  const token = typeof fcmToken === "string" && fcmToken.trim() ? fcmToken.trim() : null;
+
+  if (!token) {
+    await prisma.user.update({ where: { id: userId }, data: { fcmToken: null } });
+    return;
+  }
+
+  await prisma.$transaction([
+    prisma.user.updateMany({
+      where: { fcmToken: token, id: { not: userId } },
+      data: { fcmToken: null },
+    }),
+    prisma.user.update({ where: { id: userId }, data: { fcmToken: token } }),
+  ]);
+};
+
+export { isFirebaseConfigured };
+
 export default {
-  initializeFCM,
+  sendPushToUsers,
   sendPushNotification,
-  sendBulkPushNotifications,
   updateFCMToken,
+  isFirebaseConfigured,
 };

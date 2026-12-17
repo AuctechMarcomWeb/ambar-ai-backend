@@ -11,6 +11,7 @@ import { ApiError } from "../utils/ApiError.js";
 import { ApiResponse } from "../utils/ApiResponse.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { verifyPassword, hashPassword } from "../utils/generatePassword.js";
+import { updateFCMToken } from "../services/fcm.service.js";
 import { generateOTP, hashOTP, verifyOTP } from "../utils/generateOTP.js";
 import { signAccessToken, signResetToken, verifyToken } from "../utils/generateToken.js";
 import { loginOtpTemplate } from "../templates/loginOtp.template.js";
@@ -56,12 +57,11 @@ function assertActive(user) {
 
 // Login ke baad lastLoginAt + fcmToken update
 async function markLogin(userId, fcmToken) {
+  // Token saved through the helper so the same device is unlinked from other accounts
+  if (fcmToken !== undefined) await updateFCMToken(userId, fcmToken);
   return prisma.user.update({
     where: { id: userId },
-    data: {
-      lastLoginAt: new Date(),
-      ...(fcmToken !== undefined ? { fcmToken: fcmToken || null } : {}),
-    },
+    data: { lastLoginAt: new Date() },
   });
 }
 
@@ -448,10 +448,7 @@ export const getProfile = asyncHandler(async (req, res) => {
  * ──────────────────────────────────────────────── */
 
 export const updateFcmToken = asyncHandler(async (req, res) => {
-  await prisma.user.update({
-    where: { id: req.user.id },
-    data: { fcmToken: req.body.fcmToken || null },
-  });
+  await updateFCMToken(req.user.id, req.body.fcmToken);
   return ApiResponse.success(res, 200, "FCM token updated successfully.", null);
 });
 

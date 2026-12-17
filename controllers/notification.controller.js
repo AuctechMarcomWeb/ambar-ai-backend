@@ -6,9 +6,11 @@ import {
   markAsRead,
   markAllAsRead,
   deleteNotification,
+  deleteAllNotifications,
   getUnreadCount,
 } from "../services/notification.service.js";
 import { updateFCMToken } from "../services/fcm.service.js";
+import { FCM_TOKEN_MAX_LENGTH } from "../utils/constants.js";
 
 /**
  * Get user's notifications with pagination
@@ -20,9 +22,9 @@ export const getNotifications = asyncHandler(async (req, res) => {
   const { page = 1, limit = 20, unreadOnly = false } = req.query;
 
   const result = await getUserNotifications(userId, {
-    page: parseInt(page),
-    limit: parseInt(limit),
-    unreadOnly: unreadOnly === "true",
+    page: Number.parseInt(page, 10),
+    limit: Number.parseInt(limit, 10),
+    unreadOnly: unreadOnly === true || unreadOnly === "true",
   });
 
   return ApiResponse.success(res, 200, "Notifications retrieved", result);
@@ -78,16 +80,28 @@ export const deleteNotificationById = asyncHandler(async (req, res) => {
 });
 
 /**
+ * Delete all of the user's notifications
+ * DELETE /api/v1/notifications
+ */
+export const deleteAllUserNotifications = asyncHandler(async (req, res) => {
+  const count = await deleteAllNotifications(req.user.id);
+  return ApiResponse.success(res, 200, `${count} notifications deleted`, { count });
+});
+
+/**
  * Update FCM token
  * POST /api/v1/notifications/fcm-token
  * Body: { fcmToken }
  */
 export const updateUserFCMToken = asyncHandler(async (req, res) => {
   const userId = req.user.id;
-  const { fcmToken } = req.body;
+  const { fcmToken } = req.body || {};
 
-  if (!fcmToken) {
+  if (typeof fcmToken !== "string" || !fcmToken.trim()) {
     throw new ApiError(400, "FCM token is required");
+  }
+  if (fcmToken.length > FCM_TOKEN_MAX_LENGTH) {
+    throw new ApiError(400, "FCM token is too long.");
   }
 
   await updateFCMToken(userId, fcmToken);
@@ -101,5 +115,6 @@ export default {
   markNotificationAsRead,
   markAllNotificationsAsRead,
   deleteNotificationById,
+  deleteAllUserNotifications,
   updateUserFCMToken,
 };

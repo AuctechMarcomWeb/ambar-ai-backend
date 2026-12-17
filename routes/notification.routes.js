@@ -6,6 +6,7 @@ import {
   markNotificationAsRead,
   markAllNotificationsAsRead,
   deleteNotificationById,
+  deleteAllUserNotifications,
   updateUserFCMToken,
 } from "../controllers/notification.controller.js";
 
@@ -20,11 +21,14 @@ router.get("/", getNotifications);
 // Get unread count
 router.get("/unread-count", getUnreadNotificationCount);
 
+// Mark all as read (static path registered before the :id routes)
+router.patch("/mark-all-read", markAllNotificationsAsRead);
+
 // Mark specific notification as read
 router.patch("/:id/read", markNotificationAsRead);
 
-// Mark all as read
-router.patch("/mark-all-read", markAllNotificationsAsRead);
+// Delete all notifications
+router.delete("/", deleteAllUserNotifications);
 
 // Delete notification
 router.delete("/:id", deleteNotificationById);
