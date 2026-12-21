@@ -27,6 +27,8 @@ import {
   notifyLoadingComplete,
   notifyBillGenerated,
   notifyGateOutComplete,
+  notifyReadyForExit,
+  notifyInwardGateOut,
   notifyDelayAcknowledged,
   notifyExpenseAdded,
   notifyTripCompleted,
@@ -70,8 +72,9 @@ async function populateTrips(trips) {
   const vehicleIds  = uniq(list.map((t) => t.vehicleId));
   const companyIds  = uniq(list.map((t) => t.companyId));
   const customerIds = uniq(list.map((t) => t.customerId));
+  const vendorIds   = uniq(list.map((t) => t.vendorId));
 
-  const [users, vehicles, companies, customers] = await Promise.all([
+  const [users, vehicles, companies, customers, vendors] = await Promise.all([
     userIds.length
       ? prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, userId: true, empId: true, name: true, roles: true } })
       : [],
@@ -84,6 +87,9 @@ async function populateTrips(trips) {
     customerIds.length
       ? prisma.customer.findMany({ where: { id: { in: customerIds } }, select: { id: true, partyCode: true, partyName: true, mobileNumber: true } })
       : [],
+    vendorIds.length
+      ? prisma.vendor.findMany({ where: { id: { in: vendorIds } }, select: { id: true, vendorCode: true, vendorName: true, mobileNumber: true } })
+      : [],
   ]);
 
   const byId = (rows) => Object.fromEntries(rows.map((r) => [r.id, r]));
@@ -91,12 +97,14 @@ async function populateTrips(trips) {
   const vehicleMap = byId(vehicles);
   const companyMap = byId(companies);
   const customerMap = byId(customers);
+  const vendorMap = byId(vendors);
 
   return list.map((trip) => ({
     ...trip,
     vehicle:         vehicleMap[trip.vehicleId]       || null,
     company:         companyMap[trip.companyId]       || null,
     customer:        customerMap[trip.customerId]     || null,
+    vendor:          vendorMap[trip.vendorId]         || null,
     driver:          userMap[trip.driverId]          || null,
     gateInUser:      userMap[trip.gateInBy]          || null,
     assignedByUser:  userMap[trip.assignedBy]        || null,
@@ -170,7 +178,7 @@ export const arrivedAtFactory = asyncHandler(async (req, res) => {
     return t;
   });
 
-  const populated = await populateTrip({ ...trip, logs: [], expenses: [] });
+  const populated = await populateTripById(trip.id);
 
   // ✅ Send notifications to GATE users
   try {
@@ -187,7 +195,7 @@ export const arrivedAtFactory = asyncHandler(async (req, res) => {
 
 export const gateIn = asyncHandler(async (req, res) => {
   const gateUserId = req.user.id;
-  const { tripId, companyId, customerId, movementCategory, gateInPhoto, note } = req.body;
+  const { tripId, companyId, customerId, vendorId, movementCategory, gateInPhoto, note } = req.body;
 
   const trip = await prisma.trip.findUnique({ where: { id: tripId } });
   if (!trip) throw new ApiError(404, "Trip not found.");
@@ -196,22 +204,32 @@ export const gateIn = asyncHandler(async (req, res) => {
   }
 
   const updated = await prisma.$transaction(async (tx) => {
+    const updateData = {
+      companyId,
+      movementCategory,
+      gateInBy:    gateUserId,
+      gateInAt:    new Date(),
+      gateInPhoto,
+      status:      "GATE_IN_COMPLETE",
+      updatedAt:   new Date(),
+    };
+
+    // For INLOADING (inward), use vendorId; for OUTLOADING, use customerId
+    if (movementCategory === "INLOADING") {
+      updateData.vendorId = vendorId;
+      updateData.customerId = null;
+    } else {
+      updateData.customerId = customerId;
+      updateData.vendorId = null;
+    }
+
     const t = await tx.trip.update({
       where: { id: tripId },
-      data: {
-        companyId,
-        customerId,
-        movementCategory,
-        gateInBy:    gateUserId,
-        gateInAt:    new Date(),
-        gateInPhoto,
-        status:      "GATE_IN_COMPLETE",
-        updatedAt:   new Date(),
-      },
+      data: updateData,
     });
 
     await addLog(tx, tripId, "GATE_IN", gateUserId, note, gateInPhoto, {
-      companyId, customerId, movementCategory,
+      companyId, customerId, vendorId, movementCategory,
     });
 
     return t;
@@ -240,20 +258,30 @@ const OPEN_TRIP = { notIn: ["TRIP_COMPLETE", "CANCELLED"] };
 // gate-in in one step (logs ARRIVED_AT_FACTORY + GATE_IN).
 export const gateEntry = asyncHandler(async (req, res) => {
   const gateUserId = req.user.id;
-  const { vehicleId, driverId, companyId, customerId, movementCategory, gateInPhoto, note } = req.body;
+  const { vehicleId, driverId, companyId, customerId, vendorId, movementCategory, gateInPhoto, note } = req.body;
 
-  const [vehicle, driver, company, customer] = await Promise.all([
+  // Validate that either customerId OR vendorId is provided based on movementCategory
+  if (movementCategory === "INLOADING" && !vendorId) {
+    throw new ApiError(400, "vendorId is required for INLOADING movement.");
+  }
+  if (movementCategory === "OUTLOADING" && !customerId) {
+    throw new ApiError(400, "customerId is required for OUTLOADING movement.");
+  }
+
+  const [vehicle, driver, company, customer, vendor] = await Promise.all([
     prisma.vehicle.findUnique({ where: { id: vehicleId } }),
     prisma.user.findUnique({ where: { id: driverId }, select: { id: true, roles: true, status: true } }),
     prisma.company.findUnique({ where: { id: companyId }, select: { id: true } }),
-    prisma.customer.findUnique({ where: { id: customerId }, select: { id: true } }),
+    customerId ? prisma.customer.findUnique({ where: { id: customerId }, select: { id: true } }) : null,
+    vendorId ? prisma.vendor.findUnique({ where: { id: vendorId }, select: { id: true } }) : null,
   ]);
   if (!vehicle || vehicle.isDeleted) throw new ApiError(404, "Vehicle not found.");
   if (vehicle.operationalStatus !== "ACTIVE") throw new ApiError(400, "Vehicle is not active.");
   if (!driver || !driver.roles?.includes("DRIVER_TRANSPORTER")) throw new ApiError(404, "Driver not found.");
   if (driver.status !== "ACTIVE") throw new ApiError(400, "Driver is not active.");
   if (!company) throw new ApiError(404, "Company not found.");
-  if (!customer) throw new ApiError(404, "Customer not found.");
+  if (customerId && !customer) throw new ApiError(404, "Customer not found.");
+  if (vendorId && !vendor) throw new ApiError(404, "Vendor not found.");
 
   const [vehicleTrip, driverTrip] = await Promise.all([
     prisma.trip.findFirst({ where: { vehicleId, status: OPEN_TRIP }, select: { tripNumber: true, status: true } }),
@@ -268,30 +296,40 @@ export const gateEntry = asyncHandler(async (req, res) => {
   const now = new Date();
 
   const trip = await prisma.$transaction(async (tx) => {
+    const createData = {
+      id: randomUUID(),
+      tripNumber,
+      vehicleId,
+      driverId,
+      vehicleRegNo:       vehicle.registrationNumber,
+      arrivedAtFactoryAt: now,
+      companyId,
+      movementCategory,
+      gateInBy:           gateUserId,
+      gateInAt:           now,
+      gateInPhoto,
+      status:             "GATE_IN_COMPLETE",
+      createdBy:          gateUserId,
+      updatedAt:          now,
+    };
+
+    // For INLOADING (inward), use vendorId; for OUTLOADING, use customerId
+    if (movementCategory === "INLOADING") {
+      createData.vendorId = vendorId;
+      createData.customerId = null;
+    } else {
+      createData.customerId = customerId;
+      createData.vendorId = null;
+    }
+
     const t = await tx.trip.create({
-      data: {
-        id: randomUUID(),
-        tripNumber,
-        vehicleId,
-        driverId,
-        vehicleRegNo:       vehicle.registrationNumber,
-        arrivedAtFactoryAt: now,
-        companyId,
-        customerId,
-        movementCategory,
-        gateInBy:           gateUserId,
-        gateInAt:           now,
-        gateInPhoto,
-        status:             "GATE_IN_COMPLETE",
-        createdBy:          gateUserId,
-        updatedAt:          now,
-      },
+      data: createData,
     });
     await addLog(tx, t.id, "ARRIVED_AT_FACTORY", gateUserId, "Registered vehicle entered at gate", gateInPhoto, {
       vehicleRegNo: vehicle.registrationNumber,
       source: "GATE",
     });
-    await addLog(tx, t.id, "GATE_IN", gateUserId, note, gateInPhoto, { companyId, customerId, movementCategory });
+    await addLog(tx, t.id, "GATE_IN", gateUserId, note, gateInPhoto, { companyId, customerId, vendorId, movementCategory });
     return t;
   });
 
@@ -439,14 +477,30 @@ export const startLoading = asyncHandler(async (req, res) => {
   if (trip.dispatchManagerId !== userId) throw new ApiError(403, "This trip is not assigned to you.");
   if (trip.status !== "TRIP_ASSIGNED") throw new ApiError(400, `Cannot start loading at status: ${trip.status}`);
 
+  // Inward vehicles are unloaded at the factory – same step, other name
+  const isInward = trip.movementCategory === "INLOADING";
+
   await prisma.$transaction(async (tx) => {
     await tx.trip.update({ where: { id: tripId }, data: { updatedAt: new Date() } });
-    await addLog(tx, tripId, "LOADING_STARTED", userId, "Loading started");
+    await addLog(
+      tx,
+      tripId,
+      "LOADING_STARTED",
+      userId,
+      isInward ? "Unloading started" : "Loading started",
+      null,
+      { movementCategory: trip.movementCategory },
+    );
   });
 
   notifyDriverUpdate(trip, "LOADING_STARTED", req.user.name);
   notifyTransportManagers(trip, "LOADING_STARTED", req.user.name);
-  return ApiResponse.success(res, 200, "Loading started.", null);
+  return ApiResponse.success(
+    res,
+    200,
+    isInward ? "Unloading started." : "Loading started.",
+    null,
+  );
 });
 
 
@@ -501,6 +555,10 @@ export const loadingComplete = asyncHandler(async (req, res) => {
   if (trip.dispatchManagerId !== userId) throw new ApiError(403, "This trip is not assigned to you.");
   if (trip.status !== "TRIP_ASSIGNED") throw new ApiError(400, `Cannot complete loading at status: ${trip.status}`);
 
+  // Inward = material comes IN and is unloaded at the factory. After this the
+  // vehicle goes straight to gate exit: no bill, no customer journey.
+  const isInward = trip.movementCategory === "INLOADING";
+
   const updated = await prisma.$transaction(async (tx) => {
     const t = await tx.trip.update({
       where: { id: tripId },
@@ -512,19 +570,43 @@ export const loadingComplete = asyncHandler(async (req, res) => {
         loadingRemark,
         loadingBy:  userId,
         loadingAt:  new Date(),
-        status:     "LOADING_COMPLETE",
+        // BILL_GENERATED = "ready for gate exit" for inward (kept as is so
+        // the Gate screens need no new status)
+        status:     isInward ? "BILL_GENERATED" : "LOADING_COMPLETE",
         updatedAt:  new Date(),
       },
     });
 
-    await addLog(tx, tripId, "LOADING_COMPLETE", userId, loadingRemark, loadingPhoto || null, {
-      actualMaterial, actualQuantity, unit,
-    });
+    await addLog(
+      tx,
+      tripId,
+      "LOADING_COMPLETE",
+      userId,
+      isInward
+        ? `Unloading complete${loadingRemark ? ` – ${loadingRemark}` : ""}`
+        : loadingRemark,
+      loadingPhoto || null,
+      { actualMaterial, actualQuantity, unit, movementCategory: trip.movementCategory },
+    );
 
     return t;
   });
 
   const populated = await populateTrip({ ...updated, logs: [], expenses: [] });
+
+  if (isInward) {
+    // Gate exits the vehicle next; Accounts is not involved.
+    try {
+      await notifyReadyForExit(populated, req.user.name);
+    } catch (error) {
+      console.error("Notification error:", error);
+    }
+    notifyDriverUpdate(populated, "READY_FOR_EXIT", req.user.name);
+    notifyTransportManagers(populated, "UNLOADING_COMPLETE", req.user.name);
+    notifyLeadership(populated, "UNLOADING_COMPLETE", { actorName: req.user.name, actorId: req.user.id });
+
+    return ApiResponse.success(res, 200, "Unloading complete. Ready for Gate exit.", populated);
+  }
 
   // ✅ Notify ACCOUNT users
   try {
@@ -546,7 +628,17 @@ export const generateBill = asyncHandler(async (req, res) => {
 
   const trip = await prisma.trip.findUnique({ where: { id: tripId } });
   if (!trip) throw new ApiError(404, "Trip not found.");
-  if (trip.status !== "LOADING_COMPLETE") throw new ApiError(400, `Cannot generate bill at status: ${trip.status}`);
+  
+  // Accounts Manager can record invoice for any trip at LOADING_COMPLETE or BILL_GENERATED
+  // This handles both OUTLOADING (LOADING_COMPLETE → BILL_GENERATED)
+  // and INLOADING (either LOADING_COMPLETE or BILL_GENERATED → BILL_GENERATED)
+  const allowedStatuses = ["LOADING_COMPLETE", "BILL_GENERATED"];
+  if (!allowedStatuses.includes(trip.status)) {
+    throw new ApiError(
+      400, 
+      `Trip not ready for invoice. Current status: ${trip.status} (must be ${allowedStatuses.join(' or ')})`
+    );
+  }
 
   // Bill number unique check
   if (billNumber) {
@@ -597,22 +689,41 @@ export const gateOut = asyncHandler(async (req, res) => {
   if (!trip) throw new ApiError(404, "Trip not found.");
   if (trip.status !== "BILL_GENERATED") throw new ApiError(400, `Cannot Gate-Out. Bill must be generated first. Status: ${trip.status}`);
 
-  // Gate exit starts the customer trip: no separate "Start Transit" by driver.
+  // Inward: the vehicle was unloaded at the factory, so gate exit ends the
+  // trip – there is no customer journey.
+  const isInward = trip.movementCategory === "INLOADING";
+
+  // Gate exit starts the customer trip (outward): no separate "Start Transit".
   const now = new Date();
   const updated = await prisma.$transaction(async (tx) => {
     const t = await tx.trip.update({
       where: { id: tripId },
-      data: {
-        gateOutBy:   userId,
-        gateOutAt:   now,
-        inTransitAt: now,
-        status:      "IN_TRANSIT",
-        updatedAt:   now,
-      },
+      data: isInward
+        ? {
+            gateOutBy:    userId,
+            gateOutAt:    now,
+            tripCompleteAt: now,
+            status:       "TRIP_COMPLETE",
+            updatedAt:    now,
+          }
+        : {
+            gateOutBy:   userId,
+            gateOutAt:   now,
+            inTransitAt: now,
+            status:      "IN_TRANSIT",
+            updatedAt:   now,
+          },
     });
 
-    await addLog(tx, tripId, "GATE_OUT", userId, note || `Gate-Out: Bill ${trip.billNumber}`);
-    await addLog(tx, tripId, "IN_TRANSIT", userId, "Trip to customer started at gate exit");
+    await addLog(
+      tx, tripId, "GATE_OUT", userId,
+      note || (isInward ? "Gate-Out: inward vehicle" : `Gate-Out: Bill ${trip.billNumber}`),
+    );
+    if (isInward) {
+      await addLog(tx, tripId, "TRIP_COMPLETE", userId, "Inward trip completed at gate exit");
+    } else {
+      await addLog(tx, tripId, "IN_TRANSIT", userId, "Trip to customer started at gate exit");
+    }
 
     return t;
   });
@@ -621,33 +732,45 @@ export const gateOut = asyncHandler(async (req, res) => {
 
   // ✅ Notify driver and transport managers
   try {
-    await notifyGateOutComplete(populated, req.user.name);
+    if (isInward) {
+      await notifyInwardGateOut(populated, req.user.name);
+    } else {
+      await notifyGateOutComplete(populated, req.user.name);
+    }
     notifyLeadership(populated, "GATE_OUT", { actorName: req.user.name, actorId: req.user.id });
   } catch (error) {
     console.error("Notification error:", error);
   }
 
-  return ApiResponse.success(res, 200, "Gate-Out complete. Driver is now In Transit.", populated);
+  return ApiResponse.success(
+    res,
+    200,
+    isInward
+      ? "Gate-Out complete. Inward trip closed."
+      : "Gate-Out complete. Driver is now In Transit.",
+    populated,
+  );
 });
 
 
 export const updateDriverStatus = asyncHandler(async (req, res) => {
   const driverId = req.user.id;
-  const { tripId, action, photo, note } = req.body;
+  const { tripId, action, photo, note, startNextTrip } = req.body;
 
   const trip = await prisma.trip.findUnique({ where: { id: tripId } });
   if (!trip) throw new ApiError(404, "Trip not found.");
   if (trip.driverId !== driverId) throw new ApiError(403, "This trip is not yours.");
 
-  // Status transition map. Gate-out already sets IN_TRANSIT, and unloading
-  // done moves straight to RETURN_TO_FACTORY (no "Start Transit" / "Departed
-  // from Site" buttons). `from` also lists the old in-between statuses so
+  // Status transition map. Gate-out already sets IN_TRANSIT. Unloading stays
+  // at UNLOADING_COMPLETE so the driver gets a "Start Return to Factory"
+  // button; tapping it records RETURN_TO_FACTORY, and the final "Arrived at
+  // Factory" tap closes the trip. `from` also lists in-between statuses so
   // trips created before this change can still move on.
   const transitions = {
     IN_TRANSIT:            { from: ["GATE_OUT_COMPLETE"],                    to: "IN_TRANSIT",          logAction: "IN_TRANSIT" },
     ARRIVED_AT_CUSTOMER:   { from: ["IN_TRANSIT", "GATE_OUT_COMPLETE"],      to: "ARRIVED_AT_CUSTOMER", logAction: "ARRIVED_AT_CUSTOMER" },
-    UNLOADING_COMPLETE:    { from: ["ARRIVED_AT_CUSTOMER"],                  to: "RETURN_TO_FACTORY",   logAction: "UNLOADING_COMPLETE", photoRequired: true, alsoLog: "RETURN_TO_FACTORY" },
-    RETURN_TO_FACTORY:     { from: ["UNLOADING_COMPLETE"],                   to: "RETURN_TO_FACTORY",   logAction: "RETURN_TO_FACTORY" },
+    UNLOADING_COMPLETE:    { from: ["ARRIVED_AT_CUSTOMER"],                  to: "UNLOADING_COMPLETE",  logAction: "UNLOADING_COMPLETE", photoRequired: true },
+    RETURN_TO_FACTORY:     { from: ["UNLOADING_COMPLETE", "RETURN_TO_FACTORY"], to: "RETURN_TO_FACTORY", logAction: "RETURN_TO_FACTORY" },
     ARRIVED_AT_FACTORY_FINAL: { from: ["RETURN_TO_FACTORY", "UNLOADING_COMPLETE"], to: "TRIP_COMPLETE", logAction: "TRIP_COMPLETE" },
   };
 
@@ -662,10 +785,29 @@ export const updateDriverStatus = asyncHandler(async (req, res) => {
   const dataMap = {
     IN_TRANSIT:            { inTransitAt: new Date() },
     ARRIVED_AT_CUSTOMER:   { arrivedAtCustomerAt: new Date(), ...(trip.inTransitAt ? {} : { inTransitAt: new Date() }) },
-    UNLOADING_COMPLETE:    { unloadingAt: new Date(), unloadingPhoto: photo, unloadingRemark: note, returnToFactoryAt: new Date() },
+    UNLOADING_COMPLETE:    { unloadingAt: new Date(), unloadingPhoto: photo, unloadingRemark: note },
     RETURN_TO_FACTORY:     { returnToFactoryAt: new Date() },
     ARRIVED_AT_FACTORY_FINAL: { tripCompleteAt: new Date(), ...(trip.returnToFactoryAt ? {} : { returnToFactoryAt: new Date() }) },
   };
+
+  // "Returned to factory" can also be the NEXT trip's "Arrived at factory":
+  // same tap ends this trip and starts a new one (same vehicle) at the gate.
+  const startNext = action === "ARRIVED_AT_FACTORY_FINAL" && startNextTrip === true;
+  let nextTripNumberValue = null;
+  if (startNext) {
+    if (!photo) throw new ApiError(400, "Factory arrival photo is required to start the next trip.");
+    const otherOpen = await prisma.trip.findFirst({
+      where: {
+        id: { not: tripId },
+        status: { notIn: ["TRIP_COMPLETE", "CANCELLED"] },
+        OR: [{ driverId }, { vehicleId: trip.vehicleId }],
+      },
+      select: { tripNumber: true },
+    });
+    if (otherOpen) throw new ApiError(409, `Another open trip exists: ${otherOpen.tripNumber}.`);
+    nextTripNumberValue = await nextTripNumber();
+  }
+  let nextTripId = null;
 
   const updated = await prisma.$transaction(async (tx) => {
     const t = await tx.trip.update({
@@ -682,10 +824,35 @@ export const updateDriverStatus = asyncHandler(async (req, res) => {
       await addLog(tx, tripId, transition.alsoLog, driverId, "Departed from site, returning to factory");
     }
 
+    if (startNext) {
+      const now = new Date();
+      const next = await tx.trip.create({
+        data: {
+          id: randomUUID(),
+          tripNumber:            nextTripNumberValue,
+          vehicleId:             trip.vehicleId,
+          driverId,
+          vehicleRegNo:          trip.vehicleRegNo,
+          arrivedAtFactoryAt:    now,
+          arrivedAtFactoryPhoto: photo,
+          status:                "ARRIVED_AT_FACTORY",
+          createdBy:             driverId,
+          updatedAt:             now,
+        },
+      });
+      await addLog(tx, next.id, "ARRIVED_AT_FACTORY", driverId, `Returned from ${trip.tripNumber} – next trip`, photo, {
+        vehicleRegNo: trip.vehicleRegNo,
+        previousTripId: trip.id,
+        previousTripNumber: trip.tripNumber,
+      });
+      nextTripId = next.id;
+    }
+
     return t;
   });
 
-  const populated = await populateTrip({ ...updated, logs: [], expenses: [] });
+  // Full trip (logs + expenses) so the driver app never shows empty lists
+  const populated = await populateTripById(tripId);
 
   // Notifications after Gate-Out: managers see progress, driver gets the next step.
   // Fire-and-forget – each helper logs its own errors.
@@ -698,12 +865,31 @@ export const updateDriverStatus = asyncHandler(async (req, res) => {
     notifyDriverProgress(populated, "UNLOADING_DONE", driverName);
     notifyDriverUpdate(populated, "UNLOADING_DONE");
     notifyLeadership(populated, "UNLOADING_DONE", { actorId: req.user.id });
+  } else if (action === "RETURN_TO_FACTORY") {
+    notifyDriverProgress(populated, "RETURN_STARTED", driverName);
+    notifyDriverUpdate(populated, "RETURN_STARTED");
+    notifyLeadership(populated, "RETURN_STARTED", { actorId: req.user.id });
   } else if (action === "ARRIVED_AT_FACTORY_FINAL") {
     notifyTripCompleted(populated, driverName).catch((error) =>
       console.error("Trip complete notification failed:", error?.message),
     );
     notifyDriverUpdate(populated, "TRIP_COMPLETE");
     notifyLeadership(populated, "TRIP_COMPLETE", { actorId: req.user.id });
+  }
+
+  // Next trip started at the same time → Gate (and Admin / Director) see the arrival
+  if (nextTripId) {
+    const nextTrip = await populateTripById(nextTripId);
+    notifyArrivedAtFactory(nextTrip, driverName).catch((error) =>
+      console.error("Next trip arrival notification failed:", error?.message),
+    );
+    notifyLeadership(nextTrip, "ARRIVED_AT_FACTORY", { actorId: req.user.id });
+    return ApiResponse.success(
+      res,
+      200,
+      `Trip ${trip.tripNumber} completed. New trip ${nextTrip.tripNumber} started – waiting at gate.`,
+      { ...populated, nextTrip },
+    );
   }
 
   return ApiResponse.success(res, 200, `Status updated to ${transition.to}.`, populated);
@@ -888,4 +1074,56 @@ export const getMyActiveTrip = asyncHandler(async (req, res) => {
 
   const populated = await populateTrip(trip);
   return ApiResponse.success(res, 200, "Active trip.", populated);
+});
+
+export const forceEndTrip = asyncHandler(async (req, res) => {
+  const userId = req.user.id;
+  const { tripId, reason } = req.body;
+
+  const trip = await prisma.trip.findUnique({ where: { id: tripId } });
+  if (!trip) throw new ApiError(404, "Trip not found.");
+  
+  // Only Gate, Admin, or Superadmin can force-end a trip
+  const roles = req.user.roles || [];
+  const canForceEnd = roles.includes("GATE") || roles.includes("ADMIN") || roles.includes("SUPERADMIN");
+  if (!canForceEnd) {
+    throw new ApiError(403, "Only Gate or Admin can force-end a trip.");
+  }
+
+  // Cannot force-end already completed trips
+  if (trip.status === "TRIP_COMPLETE" || trip.status === "CANCELLED") {
+    throw new ApiError(400, `Cannot force-end a ${trip.status} trip.`);
+  }
+
+  const now = new Date();
+  const updated = await prisma.$transaction(async (tx) => {
+    const t = await tx.trip.update({
+      where: { id: tripId },
+      data: {
+        status: "TRIP_COMPLETE",
+        tripCompleteAt: now,
+        gateOutBy: userId,
+        gateOutAt: now,
+        inTransitAt: trip.inTransitAt || now,
+        updatedAt: now,
+      },
+    });
+
+    await addLog(tx, tripId, "TRIP_COMPLETE", userId, reason || "Force ended by Gate Man");
+
+    return t;
+  });
+
+  const populated = await populateTripById(tripId);
+
+  // Notify driver
+  try {
+    await notifyTripCompleted(populated, trip.driver?.name || "Driver").catch((error) =>
+      console.error("Trip complete notification failed:", error?.message),
+    );
+  } catch (error) {
+    console.error("Notification error:", error);
+  }
+
+  return ApiResponse.success(res, 200, "Trip force-ended successfully.", populated);
 });

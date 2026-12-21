@@ -8,11 +8,12 @@ import { createVendorSchema, updateVendorSchema, updateStatusSchema, getVendorsQ
 const router = Router();
 router.use(authenticate);
 const adminAccess = authorizeRoles("SUPERADMIN", "ADMIN");
+const gateAccess = authorizeRoles("GATE", "TRANSPORT_MANAGER", "SUPERADMIN", "ADMIN");
 
 router.post("/",                        adminAccess, validate(createVendorSchema),         vendorController.createVendor);
-router.get("/",                         adminAccess, validate(getVendorsQuerySchema, "query"), vendorController.getAllVendors);
-router.get("/by-vendor-code/:vendorCode", adminAccess, vendorController.getVendorByVendorCode);
-router.get("/:id",                      adminAccess, vendorController.getVendorById);
+router.get("/",                         gateAccess, validate(getVendorsQuerySchema, "query"), vendorController.getAllVendors);
+router.get("/by-vendor-code/:vendorCode", gateAccess, vendorController.getVendorByVendorCode);
+router.get("/:id",                      gateAccess, vendorController.getVendorById);
 router.patch("/:id",                    adminAccess, validate(updateVendorSchema),          vendorController.updateVendor);
 router.patch("/:id/status",             adminAccess, validate(updateStatusSchema),          vendorController.updateVendorStatus);
 router.patch("/:id/restore",            adminAccess, vendorController.restoreVendor);

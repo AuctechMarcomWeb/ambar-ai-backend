@@ -109,7 +109,14 @@ async function loadForCorrection(req, step) {
   });
   if (!trip) throw new ApiError(404, "Trip not found.");
 
-  if (trip.status !== cfg.status) {
+  // Inward unloading complete keeps the trip at BILL_GENERATED (ready for
+  // gate exit), so the loading step can still be corrected until gate-out.
+  const inwardUnloadingDone =
+    step === "LOADING" &&
+    trip.movementCategory === "INLOADING" &&
+    trip.status === "BILL_GENERATED";
+
+  if (trip.status !== cfg.status && !inwardUnloadingDone) {
     throw new ApiError(
       409,
       `${cfg.label} can no longer be changed (trip is now ${trip.status.replace(/_/g, " ").toLowerCase()}). ${cfg.lockedMsg}`,
