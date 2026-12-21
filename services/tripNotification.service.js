@@ -171,8 +171,8 @@ export const notifyGateOutComplete = async (trip, gateUserName) => {
   if (trip.driverId) await createNotification({
     userId: trip.driverId,
     type: "GATE_OUT_COMPLETE",
-    title: "🚚 Gate-Out Completed",
-    message: `Gate-out completed by ${gateUserName} for trip ${trip.tripNumber}. You can start your journey to ${trip.deliveryLocation || "customer location"}.`,
+    title: "🚚 Gate-Out done · गेट से बाहर",
+    message: `Gate-out done by ${gateUserName} for trip ${trip.tripNumber}. Start your journey to ${trip.deliveryLocation || "the customer"}. · गेट से बाहर, अब ${trip.deliveryLocation || "कस्टमर"} के लिए निकलें।`,
     priority: "HIGH",
     tripId: trip.id,
     actionUrl: `/trips/${trip.id}`,
@@ -203,7 +203,7 @@ export const notifyGateOutComplete = async (trip, gateUserName) => {
  * Notify when delay is acknowledged
  * Notify: TRANSPORT_MANAGER and assigned DISPATCH
  */
-export const notifyDelayAcknowledged = async (trip, driverName, reason) => {
+export const notifyDelayAcknowledged = async (trip, actorName, reason) => {
   const userIds = [];
 
   // Get transport managers
@@ -226,7 +226,7 @@ export const notifyDelayAcknowledged = async (trip, driverName, reason) => {
   await createBulkNotifications(uniqueUserIds, {
     type: "DELAY_ACKNOWLEDGEMENT",
     title: "⚠️ Trip Delay Reported",
-    message: `Driver ${driverName} reported delay for trip ${trip.tripNumber}. Reason: ${reason}`,
+    message: `${DELAY_ROLE[trip.status] || "Team"} ${actorName || ""} recorded a delay for trip ${trip.tripNumber} (${trip.vehicleRegNo}). Reason: ${reason}`.replace(/\s+/g, " "),
     priority: "URGENT",
     tripId: trip.id,
     actionUrl: `/trips/${trip.id}`,
@@ -302,6 +302,328 @@ export const notifyTripCompleted = async (trip, driverName) => {
   console.log(`✅ Notified ${userIds.length} users about trip completion ${trip.tripNumber}`);
 };
 
+/**
+ * Keep the driver informed at every step done by Gate / Transport Manager /
+ * Dispatch Manager / Accounts (English · Hindi, so every driver can read it).
+ * Never throws — a failed push must not fail the trip action.
+ * @param {object} trip   populated trip (needs driverId, tripNumber, vehicleRegNo)
+ * @param {"GATE_IN"|"TRIP_ASSIGNED"|"LOADING_STARTED"|"DETAILS_UPDATED"|"LOADING_COMPLETE"|"BILL_GENERATED"} event
+ * @param {string} actorName  who did it
+ */
+export const notifyDriverUpdate = async (trip, event, actorName = "", extra = {}) => {
+  try {
+    if (!trip?.driverId) return;
+    const by = actorName ? ` by ${actorName}` : "";
+    const qty = trip.quantity != null ? `${trip.quantity} ${trip.unit || ""}`.trim() : "";
+    const material = [trip.materialDescription, qty].filter(Boolean).join(" · ");
+
+    const MESSAGES = {
+      GATE_IN: {
+        type: "GATE_IN_COMPLETE",
+        title: "✅ Gate-In done · गेट-इन हो गया",
+        message: `Gate-in done${by} for ${trip.vehicleRegNo}. Transport Manager will assign your trip. · गेट-इन हो गया, ट्रांसपोर्ट मैनेजर ट्रिप असाइन करेंगे।`,
+      },
+      TRIP_ASSIGNED: {
+        type: "TRIP_ASSIGNED",
+        title: "📋 Trip assigned · ट्रिप असाइन हुई",
+        message: `Transport Manager${by} assigned your trip ${trip.tripNumber}.${material ? ` Material: ${material}.` : ""}${trip.deliveryLocation ? ` Delivery: ${trip.deliveryLocation}.` : ""} · ट्रिप असाइन हो गई, लोडिंग जल्द शुरू होगी।`,
+      },
+      LOADING_STARTED: {
+        type: "TRIP_STATUS_UPDATE",
+        title: "🏗️ Loading started · लोडिंग शुरू",
+        message: `Dispatch Manager${by} started loading ${trip.vehicleRegNo}. · माल लोड होना शुरू हो गया।`,
+      },
+      DETAILS_UPDATED: {
+        type: "TRIP_STATUS_UPDATE",
+        title: "✏️ Trip details updated · ट्रिप बदली गई",
+        message: `Dispatch Manager${by} updated your trip ${trip.tripNumber}.${material ? ` Now: ${material}.` : ""} · माल की जानकारी बदली गई है।`,
+      },
+      LOADING_COMPLETE: {
+        type: "LOADING_COMPLETE",
+        title: "📦 Loading complete · माल लोड हो गया",
+        message: `Loading complete${by}${trip.actualMaterial ? `: ${trip.actualMaterial} · ${trip.actualQuantity ?? ""} ${trip.unit || ""}`.trimEnd() : ""}. Waiting for bill. · माल लोड हो गया, बिल का इंतज़ार करें।`,
+      },
+      BILL_GENERATED: {
+        type: "BILL_GENERATED",
+        title: "📄 Bill ready · बिल तैयार",
+        message: `Bill ${trip.billNumber || ""} ready${by}. Go to the gate for exit. · बिल तैयार है, गेट पर जाकर बाहर निकलें।`,
+      },
+      // Transport Manager / Dispatch / Accounts recorded a delay reason
+      DELAY_NOTED: {
+        type: "DELAY_ACKNOWLEDGEMENT",
+        title: "⏳ Delay update · देरी की जानकारी",
+        message: `${extra.role || "Team"}${by} noted a delay${extra.reason ? `: "${extra.reason}"` : ""}. Please wait. · ${extra.roleHi || "टीम"} ने देरी बताई${extra.reason ? `: "${extra.reason}"` : ""} – कृपया इंतज़ार करें।`,
+      },
+      REACHED_CUSTOMER: {
+        type: "TRIP_STATUS_UPDATE",
+        title: "📍 Reached customer · कस्टमर के पास",
+        message: `Arrival at customer recorded for ${trip.tripNumber}. Next: unload and add the unloading photo. · अगला: माल उतारकर फोटो लगाएँ।`,
+      },
+      UNLOADING_DONE: {
+        type: "TRIP_STATUS_UPDATE",
+        title: "📦 Unloading done · माल उतारा",
+        message: `Unloading recorded for ${trip.tripNumber}. Return to the factory and tap Returned. · फैक्ट्री वापस आकर बटन दबाएँ।`,
+      },
+      TRIP_COMPLETE: {
+        type: "TRIP_STATUS_UPDATE",
+        title: "🏁 Trip complete · ट्रिप पूरी",
+        message: `Trip ${trip.tripNumber} is complete. Thank you! · ट्रिप पूरी हुई, धन्यवाद!`,
+      },
+    };
+
+    const msg = MESSAGES[event];
+    if (!msg) return;
+
+    await createNotification({
+      userId: trip.driverId,
+      ...msg,
+      priority: "HIGH",
+      tripId: trip.id,
+      actionUrl: `/trips/${trip.id}`,
+      metadata: {
+        tripNumber: trip.tripNumber,
+        vehicleRegNo: trip.vehicleRegNo,
+        event,
+        forRole: "DRIVER",
+      },
+    });
+    console.log(`✅ Notified driver ${trip.driverId} (${event}) for trip ${trip.tripNumber}`);
+  } catch (error) {
+    console.error(`Driver notification (${event}) failed:`, error?.message);
+  }
+};
+
+/**
+ * Driver progress after Gate-Out (reached customer / unloading done)
+ * Notify: TRANSPORT_MANAGER users + this trip's Dispatch Manager. Never throws.
+ * @param {"REACHED_CUSTOMER"|"UNLOADING_DONE"} event
+ */
+export const notifyDriverProgress = async (trip, event, driverName = "") => {
+  try {
+    const driver = driverName || "Driver";
+    const MESSAGES = {
+      REACHED_CUSTOMER: {
+        title: "📍 Reached Customer",
+        message: `${driver} (${trip.vehicleRegNo}) reached ${trip.deliveryLocation || "the customer"}. Trip: ${trip.tripNumber}`,
+      },
+      UNLOADING_DONE: {
+        title: "📦 Unloading Completed",
+        message: `${driver} (${trip.vehicleRegNo}) finished unloading and is returning to factory. Trip: ${trip.tripNumber}`,
+      },
+    };
+    const msg = MESSAGES[event];
+    if (!msg) return;
+
+    const userIds = [...(await getUsersByRole("TRANSPORT_MANAGER"))];
+    if (trip.dispatchManagerId) userIds.push(trip.dispatchManagerId);
+    if (!userIds.length) return;
+
+    await createBulkNotifications(userIds, {
+      type: "TRIP_STATUS_UPDATE",
+      ...msg,
+      priority: "MEDIUM",
+      tripId: trip.id,
+      actionUrl: `/trips/${trip.id}`,
+      metadata: {
+        tripNumber: trip.tripNumber,
+        vehicleRegNo: trip.vehicleRegNo,
+        event,
+      },
+    });
+    console.log(`✅ Notified ${new Set(userIds).size} managers (${event}) for trip ${trip.tripNumber}`);
+  } catch (error) {
+    console.error(`Driver progress notification (${event}) failed:`, error?.message);
+  }
+};
+
+// Which team records a delay at each status (acknowledge-delay endpoint)
+const DELAY_ROLE = {
+  GATE_IN_COMPLETE: "Transport Manager",
+  TRIP_ASSIGNED: "Dispatch Manager",
+  LOADING_COMPLETE: "Accounts",
+};
+
+/**
+ * Keep Transport Managers informed of factory steps they don't do themselves.
+ * Never throws.
+ * @param {"LOADING_STARTED"|"DETAILS_UPDATED"|"LOADING_COMPLETE"|"BILL_GENERATED"} event
+ */
+export const notifyTransportManagers = async (trip, event, actorName = "") => {
+  try {
+    const by = actorName ? ` by ${actorName}` : "";
+    const qty = trip.quantity != null ? `${trip.quantity} ${trip.unit || ""}`.trim() : "";
+    const MESSAGES = {
+      LOADING_STARTED: {
+        type: "TRIP_STATUS_UPDATE",
+        title: "🏗️ Loading Started",
+        message: `Loading started${by} for ${trip.vehicleRegNo}. Trip: ${trip.tripNumber}`,
+      },
+      DETAILS_UPDATED: {
+        type: "TRIP_STATUS_UPDATE",
+        title: "✏️ Trip Details Updated",
+        message: `Dispatch Manager${by} updated trip ${trip.tripNumber}: ${[trip.materialDescription, qty].filter(Boolean).join(" · ") || "details changed"}.`,
+      },
+      LOADING_COMPLETE: {
+        type: "LOADING_COMPLETE",
+        title: "📦 Loading Completed",
+        message: `Loading completed${by} for ${trip.vehicleRegNo}. Trip ${trip.tripNumber} sent to Accounts.`,
+      },
+      BILL_GENERATED: {
+        type: "BILL_GENERATED",
+        title: "📄 Bill Generated",
+        message: `Bill ${trip.billNumber || ""} generated${by} for ${trip.vehicleRegNo}. Trip ${trip.tripNumber} ready for gate-out.`.replace(/\s+/g, " "),
+      },
+    };
+    const msg = MESSAGES[event];
+    if (!msg) return;
+    const managerIds = await getUsersByRole("TRANSPORT_MANAGER");
+    if (!managerIds.length) {
+      console.log(`⚠️  No TRANSPORT_MANAGER users for ${event} (trip ${trip.tripNumber})`);
+      return;
+    }
+    await createBulkNotifications(managerIds, {
+      ...msg,
+      priority: "MEDIUM",
+      tripId: trip.id,
+      actionUrl: `/trips/${trip.id}`,
+      metadata: { tripNumber: trip.tripNumber, vehicleRegNo: trip.vehicleRegNo, event },
+    });
+    console.log(`✅ Notified ${managerIds.length} TRANSPORT_MANAGER users (${event}) for trip ${trip.tripNumber}`);
+  } catch (error) {
+    console.error(`Transport Manager notification (${event}) failed:`, error?.message);
+  }
+};
+
+/**
+ * Admin / Superadmin / Director: main trip milestones only (not every small edit).
+ * The user who did the action is left out. Never throws.
+ * @param {string} event  key of MESSAGES below
+ * @param {{ actorName?: string, actorId?: string, reason?: string }} [opts]
+ */
+export const notifyLeadership = async (trip, event, { actorName = "", actorId = "", reason = "" } = {}) => {
+  try {
+    const by = actorName ? ` by ${actorName}` : "";
+    const v = trip.vehicleRegNo || "";
+    const t = trip.tripNumber || "";
+    const MESSAGES = {
+      ARRIVED_AT_FACTORY: ["🚛 Vehicle at Factory Gate", `${v} arrived at the factory gate. Trip ${t}.`, "ARRIVED_AT_FACTORY"],
+      GATE_IN:            ["✅ Gate-In Done", `Gate-in${by} for ${v}. Trip ${t} waiting for assignment.`, "GATE_IN_COMPLETE"],
+      TRIP_ASSIGNED:      ["📋 Trip Assigned", `Trip ${t} (${v}) assigned${by} to ${trip.dispatchManager?.name || "Dispatch"}. Delivery: ${trip.deliveryLocation || "—"}.`, "TRIP_ASSIGNED"],
+      LOADING_COMPLETE:   ["📦 Loading Completed", `Loading completed${by} for ${v}. Trip ${t} sent to Accounts.`, "LOADING_COMPLETE"],
+      BILL_GENERATED:     ["📄 Bill Generated", `Bill ${trip.billNumber || ""} generated${by} for ${v}. Trip ${t} ready for gate-out.`, "BILL_GENERATED"],
+      GATE_OUT:           ["🚚 Gate-Out Done", `${v} left the factory${by}. Trip ${t} on the way to ${trip.deliveryLocation || "the customer"}.`, "GATE_OUT_COMPLETE"],
+      REACHED_CUSTOMER:   ["📍 Reached Customer", `${v} reached ${trip.deliveryLocation || "the customer"}. Trip ${t}.`, "TRIP_STATUS_UPDATE"],
+      UNLOADING_DONE:     ["📦 Unloading Completed", `${v} finished unloading and is returning. Trip ${t}.`, "TRIP_STATUS_UPDATE"],
+      TRIP_COMPLETE:      ["🏁 Trip Completed", `Trip ${t} (${v}) completed and returned to factory.`, "TRIP_STATUS_UPDATE"],
+      DELAY:              ["⚠️ Trip Delay", `${DELAY_ROLE[trip.status] || "Team"}${by} recorded a delay on trip ${t} (${v}). Reason: ${reason || "—"}`, "DELAY_ACKNOWLEDGEMENT"],
+    };
+    const m = MESSAGES[event];
+    if (!m) return;
+    const [title, message, type] = m;
+
+    const ids = (await getUsersByRole(["ADMIN", "SUPERADMIN", "DIRECTOR"])).filter(
+      (id) => id !== actorId,
+    );
+    if (!ids.length) return;
+
+    await createBulkNotifications(ids, {
+      type,
+      title,
+      message: message.replace(/\s+/g, " "),
+      priority: event === "DELAY" ? "HIGH" : "LOW",
+      tripId: trip.id,
+      actionUrl: `/trips/${trip.id}`,
+      metadata: { tripNumber: t, vehicleRegNo: v, event, forRole: "LEADERSHIP" },
+    });
+    console.log(`✅ Notified ${ids.length} admin/director users (${event}) for trip ${t}`);
+  } catch (error) {
+    console.error(`Admin/Director notification (${event}) failed:`, error?.message);
+  }
+};
+
+/**
+ * A step was edited or cancelled (trip corrections). Tells the next role, the
+ * Transport Managers and the driver; a cancel also goes to Admin / Director.
+ * The user who made the change is left out. Never throws.
+ * @param {"GATE_IN"|"ASSIGN"|"LOADING"|"BILL"|"GATE_OUT"} step
+ * @param {"EDIT"|"UNDO"} kind
+ */
+export const notifyTripCorrection = async (trip, step, kind, opts = {}) => {
+  const { actorName = "", actorId = "", reason = "", previousDispatchManagerId = "", tripCancelled = false } = opts;
+  try {
+    const STEP_TEXT = {
+      GATE_IN:  ["Gate-In", "गेट-इन", "Gate"],
+      ASSIGN:   ["Trip assignment", "ट्रिप असाइनमेंट", "Transport Manager"],
+      LOADING:  ["Loading", "लोडिंग", "Dispatch Manager"],
+      BILL:     ["Bill", "बिल", "Accounts"],
+      GATE_OUT: ["Gate-Out", "गेट-आउट", "Gate"],
+    };
+    const [label, labelHi, role] = STEP_TEXT[step] || [step, step, "Team"];
+    const by = actorName ? ` by ${actorName}` : "";
+    const why = reason ? ` Reason: ${reason}` : "";
+    const edited = kind === "EDIT";
+
+    // Who has to know: the next role in the flow (+ TM), per step
+    const ids = new Set();
+    const addRole = async (r) => (await getUsersByRole(r)).forEach((id) => ids.add(id));
+    if (step === "GATE_IN") await addRole("TRANSPORT_MANAGER");
+    if (step === "ASSIGN") {
+      [trip.dispatchManagerId, previousDispatchManagerId].filter(Boolean).forEach((id) => ids.add(id));
+    }
+    if (step === "LOADING") await addRole(["ACCOUNT", "TRANSPORT_MANAGER"]);
+    if (step === "BILL") await addRole(["GATE", "TRANSPORT_MANAGER"]);
+    if (step === "GATE_OUT") await addRole("TRANSPORT_MANAGER");
+    if (!edited) await addRole(["ADMIN", "SUPERADMIN", "DIRECTOR"]);
+    ids.delete(trip.driverId); // driver gets its own (bilingual) message below
+    ids.delete(actorId);
+
+    const title = tripCancelled
+      ? "❌ Gate Entry Cancelled"
+      : edited
+      ? `✏️ ${label} Updated`
+      : `↩️ ${label} Cancelled`;
+    const message = tripCancelled
+      ? `${role}${by} cancelled the gate entry of ${trip.vehicleRegNo}. Trip ${trip.tripNumber} closed.${why}`
+      : edited
+      ? `${role}${by} updated ${label.toLowerCase()} of trip ${trip.tripNumber} (${trip.vehicleRegNo}).${why}`
+      : `${role}${by} cancelled ${label.toLowerCase()} of trip ${trip.tripNumber} (${trip.vehicleRegNo}). Trip moved back to ${String(trip.status).replace(/_/g, " ").toLowerCase()}.${why}`;
+
+    const common = {
+      type: "TRIP_STATUS_UPDATE",
+      priority: edited ? "MEDIUM" : "HIGH",
+      tripId: trip.id,
+      actionUrl: `/trips/${trip.id}`,
+      metadata: { tripNumber: trip.tripNumber, vehicleRegNo: trip.vehicleRegNo, step, kind, reason },
+    };
+
+    if (ids.size) {
+      await createBulkNotifications([...ids], { ...common, title, message });
+    }
+
+    // Driver
+    if (trip.driverId && trip.driverId !== actorId) {
+      await createNotification({
+        ...common,
+        userId: trip.driverId,
+        title: tripCancelled
+          ? "❌ Gate entry cancelled · गेट एंट्री रद्द"
+          : edited
+          ? `✏️ ${label} updated · ${labelHi} बदला गया`
+          : `↩️ ${label} cancelled · ${labelHi} रद्द`,
+        message: tripCancelled
+          ? `Gate entry of ${trip.vehicleRegNo} was cancelled${by}.${why} · गेट एंट्री रद्द हुई।`
+          : edited
+          ? `${role}${by} updated your trip ${trip.tripNumber}.${why} · आपकी ट्रिप की जानकारी बदली गई।`
+          : `${role}${by} cancelled the ${label.toLowerCase()} step of your trip ${trip.tripNumber}.${why} · यह स्टेप रद्द हुआ, कृपया इंतज़ार करें।`,
+        metadata: { ...common.metadata, forRole: "DRIVER" },
+      });
+    }
+    console.log(`✅ Correction ${kind} ${step} on trip ${trip.tripNumber}: notified ${ids.size} users + driver`);
+  } catch (error) {
+    console.error(`Correction notification (${kind} ${step}) failed:`, error?.message);
+  }
+};
+
 export default {
   notifyArrivedAtFactory,
   notifyGateInComplete,
@@ -312,4 +634,9 @@ export default {
   notifyDelayAcknowledged,
   notifyExpenseAdded,
   notifyTripCompleted,
+  notifyDriverUpdate,
+  notifyDriverProgress,
+  notifyTransportManagers,
+  notifyLeadership,
+  notifyTripCorrection,
 };
