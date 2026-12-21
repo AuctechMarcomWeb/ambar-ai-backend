@@ -30,6 +30,10 @@ import {
   notifyDelayAcknowledged,
   notifyExpenseAdded,
   notifyTripCompleted,
+  notifyDriverUpdate,
+  notifyDriverProgress,
+  notifyTransportManagers,
+  notifyLeadership,
 } from "../services/tripNotification.service.js";
 
 // ── Trip with populated fields
@@ -115,6 +119,12 @@ async function populateTrip(trip) {
   return populated;
 }
 
+// Fresh trip with logs, expenses and populated users (used by trip corrections)
+export async function populateTripById(tripId) {
+  const trip = await prisma.trip.findUnique({ where: { id: tripId }, include: TRIP_INCLUDE });
+  return populateTrip(trip);
+}
+
 
 export const arrivedAtFactory = asyncHandler(async (req, res) => {
   const driverId = req.user.id;
@@ -165,6 +175,7 @@ export const arrivedAtFactory = asyncHandler(async (req, res) => {
   // ✅ Send notifications to GATE users
   try {
     await notifyArrivedAtFactory(populated, req.user.name);
+    notifyLeadership(populated, "ARRIVED_AT_FACTORY", { actorId: req.user.id });
   } catch (error) {
     console.error("Notification error:", error);
     // Don't block the response if notification fails
@@ -214,6 +225,9 @@ export const gateIn = asyncHandler(async (req, res) => {
   } catch (error) {
     console.error("Notification error:", error);
   }
+  // Driver: never blocks the response (errors are logged inside)
+  notifyDriverUpdate(populated, "GATE_IN", req.user.name);
+  notifyLeadership(populated, "GATE_IN", { actorName: req.user.name, actorId: req.user.id });
 
   return ApiResponse.success(res, 200, "Gate-In complete. Trip now visible to Transport Manager.", populated);
 });
@@ -282,6 +296,12 @@ export const gateEntry = asyncHandler(async (req, res) => {
   });
 
   const populated = await populateTrip({ ...trip, logs: [], expenses: [] });
+  // Same as gate-in: Transport Managers assign it next
+  notifyGateInComplete(populated, req.user.name).catch((error) =>
+    console.error("Notification error:", error),
+  );
+  notifyDriverUpdate(populated, "GATE_IN", req.user.name);
+  notifyLeadership(populated, "GATE_IN", { actorName: req.user.name, actorId: req.user.id });
   return ApiResponse.success(res, 201, `Gate-In complete. Trip ${tripNumber} created.`, populated);
 });
 
@@ -316,6 +336,24 @@ export const acknowledgeDelay = asyncHandler(async (req, res) => {
     const trip = await prisma.trip.findUnique({ where: { id: tripId }, include: TRIP_INCLUDE });
     const populated = await populateTrip(trip);
     await notifyDelayAcknowledged(populated, req.user.name, delayReason);
+
+    // Driver: who is delaying and why (TM / Dispatch / Accounts by trip status)
+    const DELAY_BY = {
+      GATE_IN_COMPLETE: ["Transport Manager", "ट्रांसपोर्ट मैनेजर"],
+      TRIP_ASSIGNED: ["Dispatch Manager", "डिस्पैच मैनेजर"],
+      LOADING_COMPLETE: ["Accounts", "अकाउंट्स"],
+    };
+    const [role, roleHi] = DELAY_BY[populated.status] || [];
+    notifyLeadership(populated, "DELAY", {
+      actorName: req.user.name,
+      actorId: req.user.id,
+      reason: delayReason,
+    });
+    notifyDriverUpdate(populated, "DELAY_NOTED", req.user.name, {
+      role,
+      roleHi,
+      reason: delayReason,
+    });
   } catch (error) {
     console.error("Notification error:", error);
   }
@@ -385,6 +423,8 @@ export const assignToDispatch = asyncHandler(async (req, res) => {
   } catch (error) {
     console.error("Notification error:", error);
   }
+  notifyDriverUpdate(populated, "TRIP_ASSIGNED", req.user.name);
+  notifyLeadership(populated, "TRIP_ASSIGNED", { actorName: req.user.name, actorId: req.user.id });
 
   return ApiResponse.success(res, 200, "Trip assigned to Dispatch Manager.", populated);
 });
@@ -404,6 +444,8 @@ export const startLoading = asyncHandler(async (req, res) => {
     await addLog(tx, tripId, "LOADING_STARTED", userId, "Loading started");
   });
 
+  notifyDriverUpdate(trip, "LOADING_STARTED", req.user.name);
+  notifyTransportManagers(trip, "LOADING_STARTED", req.user.name);
   return ApiResponse.success(res, 200, "Loading started.", null);
 });
 
@@ -444,6 +486,8 @@ export const updateDispatchDetails = asyncHandler(async (req, res) => {
   });
 
   const populated = await populateTrip({ ...updated, logs: [], expenses: [] });
+  notifyDriverUpdate(populated, "DETAILS_UPDATED", req.user.name);
+  notifyTransportManagers(populated, "DETAILS_UPDATED", req.user.name);
   return ApiResponse.success(res, 200, "Details updated.", populated);
 });
 
@@ -488,6 +532,9 @@ export const loadingComplete = asyncHandler(async (req, res) => {
   } catch (error) {
     console.error("Notification error:", error);
   }
+  notifyDriverUpdate(populated, "LOADING_COMPLETE", req.user.name);
+  notifyTransportManagers(populated, "LOADING_COMPLETE", req.user.name);
+  notifyLeadership(populated, "LOADING_COMPLETE", { actorName: req.user.name, actorId: req.user.id });
 
   return ApiResponse.success(res, 200, "Loading complete. Waiting for Bill generation.", populated);
 });
@@ -534,6 +581,9 @@ export const generateBill = asyncHandler(async (req, res) => {
   } catch (error) {
     console.error("Notification error:", error);
   }
+  notifyDriverUpdate(populated, "BILL_GENERATED", req.user.name);
+  notifyTransportManagers(populated, "BILL_GENERATED", req.user.name);
+  notifyLeadership(populated, "BILL_GENERATED", { actorName: req.user.name, actorId: req.user.id });
 
   return ApiResponse.success(res, 200, "Bill generated. Ready for Gate-Out.", populated);
 });
@@ -572,6 +622,7 @@ export const gateOut = asyncHandler(async (req, res) => {
   // ✅ Notify driver and transport managers
   try {
     await notifyGateOutComplete(populated, req.user.name);
+    notifyLeadership(populated, "GATE_OUT", { actorName: req.user.name, actorId: req.user.id });
   } catch (error) {
     console.error("Notification error:", error);
   }
@@ -635,6 +686,26 @@ export const updateDriverStatus = asyncHandler(async (req, res) => {
   });
 
   const populated = await populateTrip({ ...updated, logs: [], expenses: [] });
+
+  // Notifications after Gate-Out: managers see progress, driver gets the next step.
+  // Fire-and-forget – each helper logs its own errors.
+  const driverName = req.user.name;
+  if (action === "ARRIVED_AT_CUSTOMER") {
+    notifyDriverProgress(populated, "REACHED_CUSTOMER", driverName);
+    notifyDriverUpdate(populated, "REACHED_CUSTOMER");
+    notifyLeadership(populated, "REACHED_CUSTOMER", { actorId: req.user.id });
+  } else if (action === "UNLOADING_COMPLETE") {
+    notifyDriverProgress(populated, "UNLOADING_DONE", driverName);
+    notifyDriverUpdate(populated, "UNLOADING_DONE");
+    notifyLeadership(populated, "UNLOADING_DONE", { actorId: req.user.id });
+  } else if (action === "ARRIVED_AT_FACTORY_FINAL") {
+    notifyTripCompleted(populated, driverName).catch((error) =>
+      console.error("Trip complete notification failed:", error?.message),
+    );
+    notifyDriverUpdate(populated, "TRIP_COMPLETE");
+    notifyLeadership(populated, "TRIP_COMPLETE", { actorId: req.user.id });
+  }
+
   return ApiResponse.success(res, 200, `Status updated to ${transition.to}.`, populated);
 });
 

@@ -87,6 +87,44 @@ export const gateOutSchema = z.object({
   note:   z.string().trim().max(500).optional().nullable(),
 });
 
+// 7b. Edit / cancel your own step while the next role has not acted (trip corrections)
+const CORRECTION_STEP = z.enum(["GATE_IN", "ASSIGN", "LOADING", "BILL", "GATE_OUT"]);
+
+export const editTripStepSchema = z
+  .object({
+    tripId: z.string().uuid(),
+    step:   CORRECTION_STEP,
+    reason: z.string().trim().max(500).optional().nullable(),
+    // GATE_IN
+    companyId:        z.string().uuid().optional(),
+    customerId:       z.string().uuid().optional(),
+    movementCategory: z.enum(["INLOADING", "OUTLOADING"]).optional(),
+    gateInPhoto:      z.string().url().optional().nullable(),
+    // ASSIGN
+    deliveryLocation:    z.string().trim().min(2, "Delivery location required").optional(),
+    dispatchManagerId:   z.string().uuid().optional(),
+    materialDescription: z.string().trim().min(1, "Material description required").optional(),
+    quantity:            z.number().min(0.01, "Quantity required").optional(),
+    unit:                z.string().trim().min(1, "Unit required").optional(),
+    assignRemark:        z.string().trim().max(500).optional().nullable(),
+    // LOADING
+    actualMaterial: z.string().trim().min(1, "Material description required").optional(),
+    actualQuantity: z.number().min(0.01, "Quantity required").optional(),
+    loadingPhoto:   z.string().url().optional().nullable(),
+    loadingRemark:  z.string().trim().max(500).optional().nullable(),
+    // BILL
+    billNumber: z.string().trim().min(1, "Bill number required").optional(),
+    billPhoto:  z.string().url().optional(),
+    billRemark: z.string().trim().max(500).optional().nullable(),
+  })
+  .strict();
+
+export const undoTripStepSchema = z.object({
+  tripId: z.string().uuid(),
+  step:   CORRECTION_STEP,
+  reason: z.string().trim().min(3, "Please give a reason for cancelling").max(500),
+});
+
 // 8. Driver: Status updates (In Transit / Arrived at Customer / Unloading / Return / Trip Complete)
 export const driverStatusSchema = z.object({
   tripId:  z.string().uuid(),

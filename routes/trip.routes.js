@@ -28,7 +28,10 @@ import {
   driverStatusSchema,
   addExpenseSchema,
   getTripQuerySchema,
+  editTripStepSchema,
+  undoTripStepSchema,
 } from "../validators/trip.validator.js";
+import { editTripStep, undoTripStep } from "../controllers/tripCorrection.controller.js";
 
 const router = Router();
 router.use(authenticate);
@@ -122,6 +125,14 @@ router.post(
   validate(generateBillSchema),
   tripController.generateBill,
 );
+
+// ── Corrections: Gate / TM / Dispatch / Accounts edit or cancel their own step
+// (step-wise role + "next role has not acted yet" checks are in the controller)
+const correctionAccess = authorizeRoles(
+  "GATE", "TRANSPORT_MANAGER", "DISPATCH", "ACCOUNT", "HOD", "SUPERADMIN", "ADMIN",
+);
+router.post("/edit-step", correctionAccess, validate(editTripStepSchema), editTripStep);
+router.post("/undo-step", correctionAccess, validate(undoTripStepSchema), undoTripStep);
 
 router.get("/", validate(getTripQuerySchema, "query"), tripController.getTrips);
 router.get("/:id", tripController.getTripById);
