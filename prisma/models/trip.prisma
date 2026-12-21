@@ -58,7 +58,8 @@ model Trip {
 
   // ── Gate Entry
   companyId        String?            // FK → Company.id
-  customerId       String?            // FK → Customer.id
+  customerId       String?            // FK → Customer.id (for OUTLOADING)
+  vendorId         String?            // FK → Vendor.id (for INLOADING / supplier)
   movementCategory MovementCategory?
   gateInBy         String?            // FK → User.id (GATE role)
   gateInAt         DateTime?
@@ -130,6 +131,7 @@ model Trip {
   @@index([movementCategory])
   @@index([companyId])
   @@index([customerId])
+  @@index([vendorId])
   @@index([dispatchManagerId])
   @@index([createdAt])
 }

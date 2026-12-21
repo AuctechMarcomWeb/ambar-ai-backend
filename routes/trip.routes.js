@@ -21,6 +21,7 @@ import {
   gateEntrySchema,
   acknowledgeDelaySchema,
   assignToDispatchSchema,
+  startLoadingSchema,
   loadingCompleteSchema,
   updateDispatchDetailsSchema,
   generateBillSchema,
@@ -82,6 +83,12 @@ router.post(
   tripController.gateOut,
 );
 
+router.post(
+  "/force-end-trip",
+  authorizeRoles("GATE", "SUPERADMIN", "ADMIN"),
+  tripController.forceEndTrip,
+);
+
 // ── Transport Manager endpoints
 router.post(
   "/acknowledge-delay",
@@ -101,6 +108,7 @@ router.post(
 router.post(
   "/start-loading",
   authorizeRoles("DISPATCH", "SUPERADMIN", "ADMIN"),
+  validate(startLoadingSchema),
   tripController.startLoading,
 );
 

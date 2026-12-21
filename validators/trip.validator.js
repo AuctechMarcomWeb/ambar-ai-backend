@@ -13,22 +13,48 @@ export const arrivedAtFactorySchema = z.object({
 export const gateInSchema = z.object({
   tripId:           z.string().uuid(),
   companyId:        z.string().uuid("Company required"),
-  customerId:       z.string().uuid("Customer required"),
+  customerId:       z.string().uuid().optional(),             // For OUTLOADING
+  vendorId:         z.string().uuid().optional(),             // For INLOADING
   movementCategory: z.enum(["INLOADING", "OUTLOADING"]),
   gateInPhoto:      z.string().url("Invalid photo URL").optional().nullable(), // optional
   note:             z.string().trim().max(500).optional().nullable(),
-});
+}).refine(
+  (d) => {
+    // For INLOADING, vendorId is required
+    if (d.movementCategory === "INLOADING") return !!d.vendorId;
+    // For OUTLOADING, customerId is required
+    if (d.movementCategory === "OUTLOADING") return !!d.customerId;
+    return true;
+  },
+  {
+    message: "vendorId required for INLOADING, customerId required for OUTLOADING",
+    path: ["customerId"],
+  }
+);
 
 // 2b. Gate Man: direct entry for a registered vehicle (no driver "arrived" step)
 export const gateEntrySchema = z.object({
   vehicleId:        z.string().uuid("Vehicle required"),
   driverId:         z.string().uuid("Driver required"),
   companyId:        z.string().uuid("Company required"),
-  customerId:       z.string().uuid("Customer required"),
+  customerId:       z.string().uuid().optional(),             // For OUTLOADING
+  vendorId:         z.string().uuid().optional(),             // For INLOADING
   movementCategory: z.enum(["INLOADING", "OUTLOADING"]),
   gateInPhoto:      z.string().url("Invalid photo URL").optional().nullable(), // optional
   note:             z.string().trim().max(500).optional().nullable(),
-});
+}).refine(
+  (d) => {
+    // For INLOADING, vendorId is required
+    if (d.movementCategory === "INLOADING") return !!d.vendorId;
+    // For OUTLOADING, customerId is required
+    if (d.movementCategory === "OUTLOADING") return !!d.customerId;
+    return true;
+  },
+  {
+    message: "vendorId required for INLOADING, customerId required for OUTLOADING",
+    path: ["customerId"],
+  }
+);
 
 // 3. Transport Manager: Acknowledge Delay
 export const acknowledgeDelaySchema = z.object({
@@ -62,6 +88,11 @@ export const updateDispatchDetailsSchema = z
     (d) => d.materialDescription !== undefined || d.quantity !== undefined || d.unit !== undefined,
     { message: "Nothing to update." },
   );
+
+// 5a. Dispatch Manager: Start loading (outward) / unloading (inward)
+export const startLoadingSchema = z.object({
+  tripId: z.string().uuid(),
+});
 
 // 5. Dispatch Manager: Loading Complete
 export const loadingCompleteSchema = z.object({
@@ -98,6 +129,7 @@ export const editTripStepSchema = z
     // GATE_IN
     companyId:        z.string().uuid().optional(),
     customerId:       z.string().uuid().optional(),
+    vendorId:         z.string().uuid().optional(),
     movementCategory: z.enum(["INLOADING", "OUTLOADING"]).optional(),
     gateInPhoto:      z.string().url().optional().nullable(),
     // ASSIGN
@@ -131,6 +163,8 @@ export const driverStatusSchema = z.object({
   action:  z.enum(["IN_TRANSIT", "ARRIVED_AT_CUSTOMER", "UNLOADING_COMPLETE", "RETURN_TO_FACTORY", "ARRIVED_AT_FACTORY_FINAL"]),
   photo:   z.string().url().optional().nullable(),
   note:    z.string().trim().max(500).optional().nullable(),
+  // ARRIVED_AT_FACTORY_FINAL only: also start the next trip (= "Arrived at factory")
+  startNextTrip: z.boolean().optional(),
 });
 
 // 9. Driver: Add Expense
@@ -153,6 +187,7 @@ export const getTripQuerySchema = z.object({
   dispatchManagerId:z.string().optional(),
   companyId:        z.string().optional(),
   customerId:       z.string().optional(),
+  vendorId:         z.string().optional(),
   startDate:        z.string().optional(),
   endDate:          z.string().optional(),
   // Which timestamp startDate/endDate filter on (default createdAt)

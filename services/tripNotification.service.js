@@ -200,6 +200,70 @@ export const notifyGateOutComplete = async (trip, gateUserName) => {
 };
 
 /**
+ * Inward: unloading is done and the vehicle only waits for gate exit.
+ * Notify: GATE role users
+ */
+export const notifyReadyForExit = async (trip, dispatchUserName) => {
+  const gateUserIds = await getUsersByRole("GATE");
+
+  if (gateUserIds.length === 0) {
+    console.log("⚠️  No GATE users found for notification");
+    return;
+  }
+
+  await createBulkNotifications(gateUserIds, {
+    type: "TRIP_STATUS_UPDATE",
+    title: "🏁 Unloaded – ready for exit",
+    message: `Inward vehicle ${trip.vehicleRegNo} unloaded by ${dispatchUserName} (trip ${trip.tripNumber}). No bill needed – complete gate-out.`,
+    priority: "HIGH",
+    tripId: trip.id,
+    actionUrl: `/trips/${trip.id}`,
+    metadata: {
+      tripNumber: trip.tripNumber,
+      vehicleRegNo: trip.vehicleRegNo,
+      movementCategory: "INLOADING",
+    },
+  });
+
+  console.log(`✅ Notified ${gateUserIds.length} GATE users to exit inward trip ${trip.tripNumber}`);
+};
+
+/**
+ * Inward gate-out: the trip is finished at the gate (no customer journey).
+ * Notify: driver and TRANSPORT_MANAGER
+ */
+export const notifyInwardGateOut = async (trip, gateUserName) => {
+  if (trip.driverId) await createNotification({
+    userId: trip.driverId,
+    type: "GATE_OUT_COMPLETE",
+    title: "🏁 Gate-Out done – trip complete · ट्रिप पूरी",
+    message: `Gate-out done by ${gateUserName} for inward trip ${trip.tripNumber}. Thank you! · आपकी ट्रिप पूरी हो गई, धन्यवाद!`,
+    priority: "HIGH",
+    tripId: trip.id,
+    actionUrl: `/trips/${trip.id}`,
+    metadata: {
+      tripNumber: trip.tripNumber,
+      vehicleRegNo: trip.vehicleRegNo,
+      movementCategory: "INLOADING",
+    },
+  });
+
+  const managerIds = await getUsersByRole("TRANSPORT_MANAGER");
+  if (managerIds.length > 0) {
+    await createBulkNotifications(managerIds, {
+      type: "GATE_OUT_COMPLETE",
+      title: "🏁 Inward Trip Completed",
+      message: `Inward trip ${trip.tripNumber} (${trip.vehicleRegNo}) gate-out completed and closed.`,
+      priority: "MEDIUM",
+      tripId: trip.id,
+      actionUrl: `/trips/${trip.id}`,
+    });
+  }
+
+  console.log(`✅ Notified driver and managers about inward gate-out ${trip.tripNumber}`);
+};
+
+/**
  * Notify when delay is acknowledged
  * Notify: TRANSPORT_MANAGER and assigned DISPATCH
  */
@@ -307,7 +371,7 @@ export const notifyTripCompleted = async (trip, driverName) => {
  * Dispatch Manager / Accounts (English · Hindi, so every driver can read it).
  * Never throws — a failed push must not fail the trip action.
  * @param {object} trip   populated trip (needs driverId, tripNumber, vehicleRegNo)
- * @param {"GATE_IN"|"TRIP_ASSIGNED"|"LOADING_STARTED"|"DETAILS_UPDATED"|"LOADING_COMPLETE"|"BILL_GENERATED"} event
+ * @param {"GATE_IN"|"TRIP_ASSIGNED"|"LOADING_STARTED"|"DETAILS_UPDATED"|"LOADING_COMPLETE"|"BILL_GENERATED"|"REACHED_CUSTOMER"|"UNLOADING_DONE"|"RETURN_STARTED"|"TRIP_COMPLETE"} event
  * @param {string} actorName  who did it
  */
 export const notifyDriverUpdate = async (trip, event, actorName = "", extra = {}) => {
@@ -362,12 +426,23 @@ export const notifyDriverUpdate = async (trip, event, actorName = "", extra = {}
       UNLOADING_DONE: {
         type: "TRIP_STATUS_UPDATE",
         title: "📦 Unloading done · माल उतारा",
-        message: `Unloading recorded for ${trip.tripNumber}. Return to the factory and tap Returned. · फैक्ट्री वापस आकर बटन दबाएँ।`,
+        message: `Unloading recorded for ${trip.tripNumber}. Tap "Start Return to Factory". · अब 'वापसी शुरू करें' दबाएँ।`,
+      },
+      RETURN_STARTED: {
+        type: "TRIP_STATUS_UPDATE",
+        title: "🏠 Return to factory started · वापसी शुरू",
+        message: `Return journey started for ${trip.tripNumber}. Tap "Arrived at Factory" when you reach the gate. · फैक्ट्री पहुँचकर 'Arrived at Factory' दबाएँ।`,
       },
       TRIP_COMPLETE: {
         type: "TRIP_STATUS_UPDATE",
         title: "🏁 Trip complete · ट्रिप पूरी",
         message: `Trip ${trip.tripNumber} is complete. Thank you! · ट्रिप पूरी हुई, धन्यवाद!`,
+      },
+      // Inward: unloaded at the factory, gate exit is next
+      READY_FOR_EXIT: {
+        type: "TRIP_STATUS_UPDATE",
+        title: "🏁 Unloading done · माल उतर गया",
+        message: `Unloading complete for ${trip.tripNumber}. Take the vehicle to the gate for exit. · गाड़ी गेट पर ले जाएँ, बाहर निकलने के लिए।`,
       },
     };
 
@@ -396,7 +471,7 @@ export const notifyDriverUpdate = async (trip, event, actorName = "", extra = {}
 /**
  * Driver progress after Gate-Out (reached customer / unloading done)
  * Notify: TRANSPORT_MANAGER users + this trip's Dispatch Manager. Never throws.
- * @param {"REACHED_CUSTOMER"|"UNLOADING_DONE"} event
+ * @param {"REACHED_CUSTOMER"|"UNLOADING_DONE"|"RETURN_STARTED"} event
  */
 export const notifyDriverProgress = async (trip, event, driverName = "") => {
   try {
@@ -408,7 +483,11 @@ export const notifyDriverProgress = async (trip, event, driverName = "") => {
       },
       UNLOADING_DONE: {
         title: "📦 Unloading Completed",
-        message: `${driver} (${trip.vehicleRegNo}) finished unloading and is returning to factory. Trip: ${trip.tripNumber}`,
+        message: `${driver} (${trip.vehicleRegNo}) finished unloading. Trip: ${trip.tripNumber}`,
+      },
+      RETURN_STARTED: {
+        title: "🏠 Return Started",
+        message: `${driver} (${trip.vehicleRegNo}) started the return journey to the factory. Trip: ${trip.tripNumber}`,
       },
     };
     const msg = MESSAGES[event];
@@ -473,6 +552,12 @@ export const notifyTransportManagers = async (trip, event, actorName = "") => {
         title: "📄 Bill Generated",
         message: `Bill ${trip.billNumber || ""} generated${by} for ${trip.vehicleRegNo}. Trip ${trip.tripNumber} ready for gate-out.`.replace(/\s+/g, " "),
       },
+      // Inward: unloaded at the factory, waiting for gate exit (no bill)
+      UNLOADING_COMPLETE: {
+        type: "TRIP_STATUS_UPDATE",
+        title: "🏁 Inward Unloading Completed",
+        message: `Inward vehicle ${trip.vehicleRegNo} unloaded${by}. Trip ${trip.tripNumber} ready for gate-out (no bill).`,
+      },
     };
     const msg = MESSAGES[event];
     if (!msg) return;
@@ -513,7 +598,9 @@ export const notifyLeadership = async (trip, event, { actorName = "", actorId = 
       BILL_GENERATED:     ["📄 Bill Generated", `Bill ${trip.billNumber || ""} generated${by} for ${v}. Trip ${t} ready for gate-out.`, "BILL_GENERATED"],
       GATE_OUT:           ["🚚 Gate-Out Done", `${v} left the factory${by}. Trip ${t} on the way to ${trip.deliveryLocation || "the customer"}.`, "GATE_OUT_COMPLETE"],
       REACHED_CUSTOMER:   ["📍 Reached Customer", `${v} reached ${trip.deliveryLocation || "the customer"}. Trip ${t}.`, "TRIP_STATUS_UPDATE"],
-      UNLOADING_DONE:     ["📦 Unloading Completed", `${v} finished unloading and is returning. Trip ${t}.`, "TRIP_STATUS_UPDATE"],
+      UNLOADING_DONE:     ["📦 Unloading Completed", `${v} finished unloading. Trip ${t}.`, "TRIP_STATUS_UPDATE"],
+      UNLOADING_COMPLETE: ["🏁 Inward Unloading Completed", `${v} unloaded at the factory${by}. Trip ${t} ready for gate exit.`, "TRIP_STATUS_UPDATE"],
+      RETURN_STARTED:     ["🏠 Return Started", `${v} started the return journey to the factory. Trip ${t}.`, "TRIP_STATUS_UPDATE"],
       TRIP_COMPLETE:      ["🏁 Trip Completed", `Trip ${t} (${v}) completed and returned to factory.`, "TRIP_STATUS_UPDATE"],
       DELAY:              ["⚠️ Trip Delay", `${DELAY_ROLE[trip.status] || "Team"}${by} recorded a delay on trip ${t} (${v}). Reason: ${reason || "—"}`, "DELAY_ACKNOWLEDGEMENT"],
     };
