@@ -1116,9 +1116,11 @@ export const forceEndTrip = asyncHandler(async (req, res) => {
 
   const populated = await populateTripById(tripId);
 
-  // Notify driver
+  // Notify driver + managers/accounts + leadership
+  notifyDriverUpdate(populated, "TRIP_COMPLETE", req.user.name);
+  notifyLeadership(populated, "TRIP_COMPLETE", { actorName: req.user.name, actorId: req.user.id });
   try {
-    await notifyTripCompleted(populated, trip.driver?.name || "Driver").catch((error) =>
+    await notifyTripCompleted(populated, populated?.driver?.name || "Driver").catch((error) =>
       console.error("Trip complete notification failed:", error?.message),
     );
   } catch (error) {
