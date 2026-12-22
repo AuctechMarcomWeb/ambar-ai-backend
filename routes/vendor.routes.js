@@ -1,4 +1,4 @@
-import { Router } from "express";
+﻿import { Router } from "express";
 import * as vendorController from "../controllers/vendor.controller.js";
 import { authenticate } from "../middleware/auth.middleware.js";
 import { authorizeRoles } from "../middleware/role.middleware.js";
@@ -6,19 +6,23 @@ import { validate } from "../middleware/validate.middleware.js";
 import { createVendorSchema, updateVendorSchema, updateStatusSchema, getVendorsQuerySchema } from "../validators/vendor.validator.js";
 
 const router = Router();
-router.use(authenticate);
-const adminAccess = authorizeRoles("SUPERADMIN", "ADMIN");
-const gateAccess = authorizeRoles("GATE", "TRANSPORT_MANAGER", "SUPERADMIN", "ADMIN");
-const allAccess = authorizeRoles("GATE", "TRANSPORT_MANAGER", "DISPATCH", "ACCOUNT", "DRIVER_TRANSPORTER", "SUPERADMIN", "ADMIN", "HOD", "DIRECTOR");
 
-router.post("/",                        adminAccess, validate(createVendorSchema),         vendorController.createVendor);
-router.get("/",                         allAccess, validate(getVendorsQuerySchema, "query"), vendorController.getAllVendors);
-router.get("/by-vendor-code/:vendorCode", allAccess, vendorController.getVendorByVendorCode);
-router.get("/:id",                      allAccess, vendorController.getVendorById);
-router.patch("/:id",                    adminAccess, validate(updateVendorSchema),          vendorController.updateVendor);
-router.patch("/:id/status",             adminAccess, validate(updateStatusSchema),          vendorController.updateVendorStatus);
-router.patch("/:id/restore",            adminAccess, vendorController.restoreVendor);
-router.delete("/:id",                   adminAccess, vendorController.softDeleteVendor);
-router.delete("/:id/permanent",         adminAccess, vendorController.permanentDeleteVendor);
+// Authentication removed - Public access for GET endpoints
+// router.use(authenticate);
+
+const adminAccess = authorizeRoles("SUPERADMIN", "ADMIN");
+
+// GET endpoints - No authentication (public access)
+router.get("/",                           validate(getVendorsQuerySchema, "query"), vendorController.getAllVendors);
+router.get("/by-vendor-code/:vendorCode", vendorController.getVendorByVendorCode);
+router.get("/:id",                        vendorController.getVendorById);
+
+// POST/PATCH/DELETE - Admin only (auth required)
+router.post("/",                authenticate, adminAccess, validate(createVendorSchema),    vendorController.createVendor);
+router.patch("/:id",            authenticate, adminAccess, validate(updateVendorSchema),     vendorController.updateVendor);
+router.patch("/:id/status",     authenticate, adminAccess, validate(updateStatusSchema),     vendorController.updateVendorStatus);
+router.patch("/:id/restore",    authenticate, adminAccess, vendorController.restoreVendor);
+router.delete("/:id",           authenticate, adminAccess, vendorController.softDeleteVendor);
+router.delete("/:id/permanent", authenticate, adminAccess, vendorController.permanentDeleteVendor);
 
 export default router;
