@@ -552,6 +552,12 @@ export const notifyTransportManagers = async (trip, event, actorName = "") => {
         title: "📄 Bill Generated",
         message: `Bill ${trip.billNumber || ""} generated${by} for ${trip.vehicleRegNo}. Trip ${trip.tripNumber} ready for gate-out.`.replace(/\s+/g, " "),
       },
+      // Inward: Accounts recorded the supplier invoice (vehicle flow unchanged)
+      INWARD_INVOICE: {
+        type: "BILL_GENERATED",
+        title: "📄 Inward Invoice Recorded",
+        message: `Invoice ${trip.billNumber || ""} recorded${by} for inward trip ${trip.tripNumber} (${trip.vehicleRegNo}).`.replace(/\s+/g, " "),
+      },
       // Inward: unloaded at the factory, waiting for gate exit (no bill)
       UNLOADING_COMPLETE: {
         type: "TRIP_STATUS_UPDATE",

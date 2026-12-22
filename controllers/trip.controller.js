@@ -629,10 +629,13 @@ export const generateBill = asyncHandler(async (req, res) => {
   const trip = await prisma.trip.findUnique({ where: { id: tripId } });
   if (!trip) throw new ApiError(404, "Trip not found.");
   
-  // Accounts Manager can record invoice for any trip at LOADING_COMPLETE or BILL_GENERATED
-  // This handles both OUTLOADING (LOADING_COMPLETE → BILL_GENERATED)
-  // and INLOADING (either LOADING_COMPLETE or BILL_GENERATED → BILL_GENERATED)
-  const allowedStatuses = ["LOADING_COMPLETE", "BILL_GENERATED"];
+  // OUTLOADING: LOADING_COMPLETE → BILL_GENERATED (or re-record while still at the gate)
+  // Inward: the vehicle is already "ready for exit" (or exited) without a bill.
+  // Accounts records the supplier invoice afterwards; the status is not changed.
+  const isInward = trip.movementCategory === "INLOADING";
+  const allowedStatuses = isInward
+    ? ["BILL_GENERATED", "TRIP_COMPLETE"]
+    : ["LOADING_COMPLETE", "BILL_GENERATED"];
   if (!allowedStatuses.includes(trip.status)) {
     throw new ApiError(
       400, 
@@ -655,7 +658,7 @@ export const generateBill = asyncHandler(async (req, res) => {
         billRemark,
         billGeneratedBy: userId,
         billGeneratedAt: new Date(),
-        status:          "BILL_GENERATED",
+        ...(isInward ? {} : { status: "BILL_GENERATED" }),
         updatedAt:       new Date(),
       },
     });
@@ -666,6 +669,12 @@ export const generateBill = asyncHandler(async (req, res) => {
   });
 
   const populated = await populateTrip({ ...updated, logs: [], expenses: [] });
+
+  if (isInward) {
+    // Vehicle was already sent to the gate after unloading: no Gate / driver alert
+    notifyTransportManagers(populated, "INWARD_INVOICE", req.user.name);
+    return ApiResponse.success(res, 200, "Invoice recorded for inward trip.", populated);
+  }
 
   // ✅ Notify GATE users
   try {
