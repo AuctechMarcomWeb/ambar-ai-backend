@@ -26,6 +26,8 @@ import reportRoutes from "./report.routes.js";
 import gateVisitRoutes from "./gateVisit.routes.js";
 import notificationRoutes from "./notification.routes.js";
 import expenseCategoryRoutes from "./expenseCategory.routes.js";
+import slaTimeRoutes from "./slaTime.routes.js";
+import directorAiRoutes from "./directorAi.routes.js";
 import prisma from "../config/db.js";
 
 const router = Router();
@@ -73,5 +75,7 @@ router.use("/reports", reportRoutes);
 router.use("/gate-visits", gateVisitRoutes);
 router.use("/notifications", notificationRoutes);
 router.use("/expense-categories", expenseCategoryRoutes);
+router.use("/sla-times", slaTimeRoutes);
+router.use("/ai", directorAiRoutes);
 
 export default router;

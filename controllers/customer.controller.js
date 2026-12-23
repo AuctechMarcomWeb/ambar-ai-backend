@@ -14,6 +14,7 @@ const ALLOWED_SORT = ["createdAt", "updatedAt", "partyName", "partyCode", "city"
 /* ── Create ───────────────────────────────── */
 export const createCustomer = asyncHandler(async (req, res) => {
   const { partyName, contactPerson, mobileNumber, email, gstNumber, panNumber,
+    distance, travelTime,
     billingAddress, shippingAddress, state, city, pincode, status } = req.body;
 
   const conflict = await prisma.customer.findUnique({ where: { partyName: partyName.trim() }, select: { id: true } });
@@ -28,6 +29,8 @@ export const createCustomer = asyncHandler(async (req, res) => {
       email:           email?.toLowerCase().trim() || null,
       gstNumber:       gstNumber || null,
       panNumber:       panNumber?.toUpperCase().trim() || null,
+      distance:        distance?.trim() || null,
+      travelTime:      travelTime?.trim() || null,
       billingAddress:  billingAddress || null,
       shippingAddress: shippingAddress || null,
       state:           state || null,
@@ -103,6 +106,7 @@ export const updateCustomer = asyncHandler(async (req, res) => {
   if (!existing || existing.isDeleted) throw new ApiError(404, "Customer not found.");
 
   const { partyName, contactPerson, mobileNumber, email, gstNumber, panNumber,
+    distance, travelTime,
     billingAddress, shippingAddress, state, city, pincode } = req.body;
 
   const data = {};
@@ -117,6 +121,8 @@ export const updateCustomer = asyncHandler(async (req, res) => {
   if (email           !== undefined) data.email           = email?.toLowerCase().trim() || null;
   if (gstNumber       !== undefined) data.gstNumber       = gstNumber || null;
   if (panNumber       !== undefined) data.panNumber       = panNumber?.toUpperCase().trim() || null;
+  if (distance        !== undefined) data.distance        = distance?.trim() || null;
+  if (travelTime      !== undefined) data.travelTime      = travelTime?.trim() || null;
   if (billingAddress  !== undefined) data.billingAddress  = billingAddress || null;
   if (shippingAddress !== undefined) data.shippingAddress = shippingAddress || null;
   if (state           !== undefined) data.state           = state || null;

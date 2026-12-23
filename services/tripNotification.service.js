@@ -319,7 +319,7 @@ export const notifyExpenseAdded = async (trip, driverName, expense) => {
   await createBulkNotifications(managerIds, {
     type: "EXPENSE_ADDED",
     title: "💰 Trip Expense Added",
-    message: `Driver ${driverName} added expense of ₹${expense.amount} for trip ${trip.tripNumber}. Reason: ${expense.description}`,
+    message: `Driver ${driverName} added ${expense.categoryName ? `${expense.categoryName} ` : ""}expense of ₹${expense.amount} for trip ${trip.tripNumber}. Reason: ${expense.description}`,
     priority: "MEDIUM",
     tripId: trip.id,
     actionUrl: `/trips/${trip.id}/expenses`,

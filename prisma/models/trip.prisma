@@ -6,6 +6,8 @@ model Trip {
   vehicleRegNo          String
   companyId             String?
   customerId            String?
+  distance              String?           // from Customer.distance at gate-in / assignment
+  travelTime            String?           // from Customer.travelTime at gate-in / assignment
   movementCategory      MovementCategory?
   gateInBy              String?
   gateInAt              DateTime?
@@ -60,6 +62,8 @@ model Trip {
   @@index([vendorId])
   @@index([dispatchManagerId])
   @@index([createdAt])
+  @@index([gateInAt])
+  @@index([gateOutAt])
 }
 
 model TripLog {
@@ -84,6 +88,8 @@ model TripExpense {
   addedBy      String
   amount       Float
   description  String
+  expenseCategoryId String?  // ExpenseCategory master (driver picks the type)
+  categoryName      String?  // name at the time of entry (kept if the master changes)
   expenseDate  DateTime
   receiptPhoto String?
   createdAt    DateTime @default(now())
@@ -91,6 +97,8 @@ model TripExpense {
 
   @@index([tripId])
   @@index([addedBy])
+  @@index([expenseCategoryId])
+  @@index([expenseDate])
 }
 
 enum TripStatus {

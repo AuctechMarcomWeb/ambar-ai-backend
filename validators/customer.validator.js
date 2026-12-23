@@ -9,6 +9,7 @@ export const createCustomerSchema = z.object({
   gstNumber:       z.string().trim().max(20).optional().nullable(),
   panNumber:       z.string().trim().max(20).optional().nullable(),
   distance:        z.string().trim().max(50).optional().nullable(),
+  travelTime:      z.string().trim().max(50).optional().nullable(), // e.g. "4" (hours) or "4 hr 30 min"
   billingAddress:  z.string().trim().max(500).optional().nullable(),
   shippingAddress: z.string().trim().max(500).optional().nullable(),
   state:           z.string().trim().max(100).optional().nullable(),
@@ -26,6 +27,7 @@ export const updateCustomerSchema = z
     gstNumber:       z.string().trim().max(20).optional().nullable(),
     panNumber:       z.string().trim().max(20).optional().nullable(),
     distance:        z.string().trim().max(50).optional().nullable(),
+    travelTime:      z.string().trim().max(50).optional().nullable(), // e.g. "4" (hours) or "4 hr 30 min"
     billingAddress:  z.string().trim().max(500).optional().nullable(),
     shippingAddress: z.string().trim().max(500).optional().nullable(),
     state:           z.string().trim().max(100).optional().nullable(),

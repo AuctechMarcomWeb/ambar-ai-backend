@@ -200,8 +200,16 @@ export const editTripStep = asyncHandler(async (req, res) => {
   const before = pick(trip, Object.keys(changes));
   const photo = changes.gateInPhoto || changes.loadingPhoto || changes.billPhoto || null;
 
+  // New customer → its distance goes onto the trip too
+  const extraData = {};
+  if (changes.customerId) {
+    const c = await prisma.customer.findUnique({ where: { id: changes.customerId }, select: { distance: true, travelTime: true } });
+    extraData.distance = c?.distance || null;
+    extraData.travelTime = c?.travelTime || null;
+  }
+
   await prisma.$transaction(async (tx) => {
-    await tx.trip.update({ where: { id: tripId }, data: { ...changes, updatedAt: new Date() } });
+    await tx.trip.update({ where: { id: tripId }, data: { ...changes, ...extraData, updatedAt: new Date() } });
     await addLog(tx, tripId, cfg.logAction, req.user.id, reason || `${cfg.label} edited`, {
       type: "EDIT",
       step,
@@ -244,6 +252,8 @@ export const undoTripStep = asyncHandler(async (req, res) => {
           status: toStatus,
           companyId: null,
           customerId: null,
+          distance: null,
+          travelTime: null,
           movementCategory: null,
           gateInBy: null,
           gateInAt: null,

@@ -171,6 +171,7 @@ export const driverStatusSchema = z.object({
 export const addExpenseSchema = z.object({
   tripId:       z.string().uuid(),
   amount:       z.number().min(0.01, "Amount required"),
+  expenseCategoryId: z.string().uuid("Select expense type").optional().nullable(),
   description:  z.string().trim().min(1, "Description required"),
   expenseDate:  z.string().transform((v) => new Date(v)),
   receiptPhoto: z.string().url().optional().nullable(),

@@ -14,18 +14,20 @@ import prisma from "../config/db.js";
 import { ApiError } from "../utils/ApiError.js";
 import { ApiResponse } from "../utils/ApiResponse.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
+import { applySlaLimits } from "../services/slaTime.service.js";
 
 const INSIDE = ["GATE_IN_COMPLETE", "TRIP_ASSIGNED", "LOADING_COMPLETE", "BILL_GENERATED"];
 const ON_ROAD = ["GATE_OUT_COMPLETE", "IN_TRANSIT", "ARRIVED_AT_CUSTOMER", "UNLOADING_COMPLETE", "RETURN_TO_FACTORY"];
 const CLOSED = ["TRIP_COMPLETE", "CANCELLED"];
 
-// Stage SLA (minutes) — in sync with the app's FLOWS.Outward.sla
+// Stage SLA (minutes) — default values; live values come from the
+// Acknowledgement Time master (services/slaTime.service.js) on every request.
 const SLA = [
-  { status: "ARRIVED_AT_FACTORY", since: "arrivedAtFactoryAt", limit: 30,  stage: "Waiting at gate",      owner: "Gate" },
-  { status: "GATE_IN_COMPLETE",   since: "gateInAt",           limit: 30,  stage: "Awaiting allocation",  owner: "Transport Manager" },
-  { status: "TRIP_ASSIGNED",      since: "assignedAt",         limit: 180, stage: "Loading",              owner: "Dispatch Manager" },
-  { status: "LOADING_COMPLETE",   since: "loadingAt",          limit: 30,  stage: "Bill pending",         owner: "Accounts" },
-  { status: "BILL_GENERATED",     since: "billGeneratedAt",    limit: 30,  stage: "Ready for exit",       owner: "Gate" },
+  { key: "gate", status: "ARRIVED_AT_FACTORY", since: "arrivedAtFactoryAt", limit: 30,  stage: "Waiting at gate",      owner: "Gate" },
+  { key: "assign", status: "GATE_IN_COMPLETE",   since: "gateInAt",           limit: 30,  stage: "Awaiting allocation",  owner: "Transport Manager" },
+  { key: "loading", status: "TRIP_ASSIGNED",      since: "assignedAt",         limit: 180, stage: "Loading",              owner: "Dispatch Manager" },
+  { key: "billing", status: "LOADING_COMPLETE",   since: "loadingAt",          limit: 30,  stage: "Bill pending",         owner: "Accounts" },
+  { key: "exit", status: "BILL_GENERATED",     since: "billGeneratedAt",    limit: 30,  stage: "Ready for exit",       owner: "Gate" },
 ];
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -56,6 +58,7 @@ const dayKey = (d) => {
 };
 
 export const getDashboardReport = asyncHandler(async (req, res) => {
+  await applySlaLimits(SLA);
   const { start, end, key } = resolveRange(req.query);
   const now = new Date();
   const inRange = between(start, end);
@@ -228,6 +231,7 @@ const STAGES = [
 ];
 
 export const getDirectorReport = asyncHandler(async (req, res) => {
+  await applySlaLimits(STAGES);
   const { start, end, key } = resolveRange(req.query);
   const inRange = between(start, end);
 

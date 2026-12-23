@@ -85,7 +85,7 @@ async function populateTrips(trips) {
       ? prisma.company.findMany({ where: { id: { in: companyIds } }, select: { id: true, companyId: true, companyName: true } })
       : [],
     customerIds.length
-      ? prisma.customer.findMany({ where: { id: { in: customerIds } }, select: { id: true, partyCode: true, partyName: true, mobileNumber: true } })
+      ? prisma.customer.findMany({ where: { id: { in: customerIds } }, select: { id: true, partyCode: true, partyName: true, mobileNumber: true, distance: true, travelTime: true } })
       : [],
     vendorIds.length
       ? prisma.vendor.findMany({ where: { id: { in: vendorIds } }, select: { id: true, vendorCode: true, vendorName: true, mobileNumber: true } })
@@ -203,6 +203,12 @@ export const gateIn = asyncHandler(async (req, res) => {
     throw new ApiError(400, `Cannot Gate-In. Current status: ${trip.status}`);
   }
 
+  // Outward: copy the customer's distance onto the trip
+  const gateCustomer =
+    movementCategory !== "INLOADING" && customerId
+      ? await prisma.customer.findUnique({ where: { id: customerId }, select: { distance: true, travelTime: true } })
+      : null;
+
   const updated = await prisma.$transaction(async (tx) => {
     const updateData = {
       companyId,
@@ -218,9 +224,13 @@ export const gateIn = asyncHandler(async (req, res) => {
     if (movementCategory === "INLOADING") {
       updateData.vendorId = vendorId;
       updateData.customerId = null;
+      updateData.distance = null;
+      updateData.travelTime = null;
     } else {
       updateData.customerId = customerId;
       updateData.vendorId = null;
+      updateData.distance = gateCustomer?.distance || null;
+      updateData.travelTime = gateCustomer?.travelTime || null;
     }
 
     const t = await tx.trip.update({
@@ -272,7 +282,7 @@ export const gateEntry = asyncHandler(async (req, res) => {
     prisma.vehicle.findUnique({ where: { id: vehicleId } }),
     prisma.user.findUnique({ where: { id: driverId }, select: { id: true, roles: true, status: true } }),
     prisma.company.findUnique({ where: { id: companyId }, select: { id: true } }),
-    customerId ? prisma.customer.findUnique({ where: { id: customerId }, select: { id: true } }) : null,
+    customerId ? prisma.customer.findUnique({ where: { id: customerId }, select: { id: true, distance: true, travelTime: true } }) : null,
     vendorId ? prisma.vendor.findUnique({ where: { id: vendorId }, select: { id: true } }) : null,
   ]);
   if (!vehicle || vehicle.isDeleted) throw new ApiError(404, "Vehicle not found.");
@@ -320,6 +330,8 @@ export const gateEntry = asyncHandler(async (req, res) => {
     } else {
       createData.customerId = customerId;
       createData.vendorId = null;
+      createData.distance = customer?.distance || null;
+      createData.travelTime = customer?.travelTime || null;
     }
 
     const t = await tx.trip.create({
@@ -412,9 +424,10 @@ export const assignToDispatch = asyncHandler(async (req, res) => {
   if (!trip) throw new ApiError(404, "Trip not found.");
 
   // Optional: if the TM form changes the customer, validate and update it
+  let newCustomer = null;
   if (customerId) {
-    const customer = await prisma.customer.findUnique({ where: { id: customerId } });
-    if (!customer) throw new ApiError(404, "Customer not found.");
+    newCustomer = await prisma.customer.findUnique({ where: { id: customerId } });
+    if (!newCustomer) throw new ApiError(404, "Customer not found.");
   }
   if (trip.status !== "GATE_IN_COMPLETE") {
     throw new ApiError(400, `Cannot assign. Current status: ${trip.status}`);
@@ -433,7 +446,9 @@ export const assignToDispatch = asyncHandler(async (req, res) => {
       data: {
         assignedBy:          userId,
         assignedAt:          new Date(),
-        ...(customerId ? { customerId } : {}),
+        ...(customerId
+          ? { customerId, distance: newCustomer?.distance || null, travelTime: newCustomer?.travelTime || null }
+          : {}),
         deliveryLocation,
         dispatchManagerId,
         materialDescription,
@@ -907,7 +922,17 @@ export const updateDriverStatus = asyncHandler(async (req, res) => {
 
 export const addExpense = asyncHandler(async (req, res) => {
   const driverId = req.user.id;
-  const { tripId, amount, description, expenseDate, receiptPhoto } = req.body;
+  const { tripId, amount, description, expenseDate, receiptPhoto, expenseCategoryId } = req.body;
+
+  // Expense type from the Expense Category master (active only)
+  let category = null;
+  if (expenseCategoryId) {
+    category = await prisma.expenseCategory.findFirst({
+      where: { id: expenseCategoryId, isDeleted: false, status: "ACTIVE" },
+      select: { id: true, categoryName: true },
+    });
+    if (!category) throw new ApiError(404, "Expense type not found or inactive.");
+  }
 
   const trip = await prisma.trip.findUnique({ where: { id: tripId } });
   if (!trip) throw new ApiError(404, "Trip not found.");
@@ -924,13 +949,15 @@ export const addExpense = asyncHandler(async (req, res) => {
         addedBy:     driverId,
         amount,
         description,
+        expenseCategoryId: category?.id || null,
+        categoryName:      category?.categoryName || null,
         expenseDate: new Date(expenseDate),
         receiptPhoto: receiptPhoto || null,
       },
     });
 
     await addLog(tx, tripId, "EXPENSE_ADDED", driverId, description, receiptPhoto, {
-      amount, description, expenseDate,
+      amount, description, expenseDate, categoryName: category?.categoryName || null,
     });
 
     return e;

@@ -8,6 +8,7 @@ model Customer {
   gstNumber       String?
   panNumber       String?
   distance        String?
+  travelTime      String?        // travel time from factory, e.g. "4" (hours) or "4 hr 30 min"
   billingAddress  String?
   shippingAddress String?
   state           String?

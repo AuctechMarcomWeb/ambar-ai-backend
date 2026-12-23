@@ -1,0 +1,11 @@
+// Acknowledgement / SLA time per workflow stage (minutes).
+// Set from Admin → Masters → Acknowledgement Time. A stage that has no row
+// uses the default from services/slaTime.service.js.
+model SlaTime {
+  id        String   @id @default(uuid())
+  key       String   @unique // gate | assign | loading | billing | exit
+  minutes   Int
+  updatedBy String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
