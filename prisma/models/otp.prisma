@@ -1,5 +1,3 @@
-// OTP MODEL (for auth — login + password reset)
-
 model Otp {
   id          String     @id @default(uuid())
   userId      String
@@ -14,8 +12,7 @@ model Otp {
   lastSentAt  DateTime   @default(now())
   createdAt   DateTime   @default(now())
   updatedAt   DateTime   @updatedAt
-
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user        User       @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
   @@index([challengeId])

@@ -1,26 +1,16 @@
-// DESIGNATION MASTER
-// designationId auto-sequence: "DG001", "DG002"...
-// Every designation belongs to a Department.
-
-enum DesignationStatus {
-  ACTIVE
-  INACTIVE
-}
-
 model Designation {
   id              String            @id @default(uuid())
-  designationId   String            @unique // "DG001", "DG002"
+  designationId   String            @unique
   designationName String            @unique
-  designationCode String            @unique // short code e.g. "MGR", "EXEC"
+  designationCode String            @unique
   status          DesignationStatus @default(ACTIVE)
   isDeleted       Boolean           @default(false)
   deletedAt       DateTime?
   createdAt       DateTime          @default(now())
   updatedAt       DateTime          @updatedAt
-
-  // Department relation — the department this designation belongs to
   departmentId    String
-  department      Department        @relation(fields: [departmentId], references: [id])
+  department      Department        @relation(fields: [departmentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  User            User[]
 
   @@index([designationName])
   @@index([designationCode])
@@ -28,4 +18,9 @@ model Designation {
   @@index([status])
   @@index([isDeleted])
   @@index([createdAt])
+}
+
+enum DesignationStatus {
+  ACTIVE
+  INACTIVE
 }

@@ -1,0 +1,36 @@
+// EXPENSE CATEGORY MASTER
+// categoryId auto-sequence: "EXP-0001", "EXP-0002"...
+
+enum ExpenseType {
+  TRANSPORT
+  MAINTENANCE
+  ADMINISTRATIVE
+  OPERATIONAL
+}
+
+enum ExpenseCategoryStatus {
+  ACTIVE
+  INACTIVE
+}
+
+model ExpenseCategory {
+  id               String                 @id @default(uuid())
+  categoryId       String                 @unique // "EXP-0001"
+  categoryName     String                 @unique
+  categoryCode     String                 @unique
+  expenseType      ExpenseType
+  approvalRequired Boolean                @default(false)
+  description      String?
+  status           ExpenseCategoryStatus  @default(ACTIVE)
+  isDeleted        Boolean                @default(false)
+  deletedAt        DateTime?
+  createdAt        DateTime               @default(now())
+  updatedAt        DateTime               @updatedAt
+
+  @@index([categoryName])
+  @@index([categoryCode])
+  @@index([expenseType])
+  @@index([status])
+  @@index([isDeleted])
+  @@index([createdAt])
+}

@@ -25,6 +25,7 @@ import unitRoutes from "./unit.routes.js";
 import reportRoutes from "./report.routes.js";
 import gateVisitRoutes from "./gateVisit.routes.js";
 import notificationRoutes from "./notification.routes.js";
+import expenseCategoryRoutes from "./expenseCategory.routes.js";
 import prisma from "../config/db.js";
 
 const router = Router();
@@ -71,5 +72,6 @@ router.use("/units", unitRoutes);
 router.use("/reports", reportRoutes);
 router.use("/gate-visits", gateVisitRoutes);
 router.use("/notifications", notificationRoutes);
+router.use("/expense-categories", expenseCategoryRoutes);
 
 export default router;

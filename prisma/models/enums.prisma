@@ -1,6 +1,3 @@
-// Shared enums — common to all masters
-// (module-specific enums live in their own model file)
-
 enum Gender {
   MALE
   FEMALE
@@ -11,14 +8,14 @@ enum Role {
   SUPERADMIN
   ADMIN
   HOD
-  DIRECTOR
   TRANSPORT_MANAGER
   DISPATCH
   GATE
   LOADING
-  ACCOUNT
   EMPLOYEE
   DRIVER_TRANSPORTER
+  ACCOUNT
+  DIRECTOR
 }
 
 enum UserStatus {

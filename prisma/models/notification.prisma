@@ -1,5 +1,26 @@
-// NOTIFICATION SYSTEM
-// In-app + FCM push notifications
+model Notification {
+  id         String               @id @default(uuid())
+  userId     String
+  type       NotificationType
+  title      String
+  message    String
+  priority   NotificationPriority @default(MEDIUM)
+  tripId     String?
+  isRead     Boolean              @default(false)
+  readAt     DateTime?
+  isPushSent Boolean              @default(false)
+  pushSentAt DateTime?
+  pushError  String?
+  actionUrl  String?
+  metadata   String?
+  createdAt  DateTime             @default(now())
+  updatedAt  DateTime             @updatedAt
+
+  @@index([userId])
+  @@index([type])
+  @@index([isRead])
+  @@index([createdAt])
+}
 
 enum NotificationType {
   TRIP_STATUS_UPDATE
@@ -19,35 +40,4 @@ enum NotificationPriority {
   MEDIUM
   HIGH
   URGENT
-}
-
-model Notification {
-  id       String             @id @default(uuid())
-  userId   String             // FK → User.id (recipient)
-  type     NotificationType
-  title    String
-  message  String
-  priority NotificationPriority @default(MEDIUM)
-  
-  // Related entity IDs (optional, based on notification type)
-  tripId String?
-  
-  // Delivery status
-  isRead       Boolean  @default(false)
-  readAt       DateTime?
-  isPushSent   Boolean  @default(false)
-  pushSentAt   DateTime?
-  pushError    String?  // FCM error message if any
-  
-  // Metadata for custom actions/links
-  actionUrl  String?  // Deep link or route
-  metadata   String?  // JSON string for extra data
-  
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-
-  @@index([userId])
-  @@index([type])
-  @@index([isRead])
-  @@index([createdAt])
 }

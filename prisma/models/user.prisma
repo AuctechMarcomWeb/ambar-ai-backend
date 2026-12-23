@@ -1,49 +1,42 @@
-// USER MASTER
-
 model User {
-  id                 String     @id @default(uuid())
-  userId             String     @unique // AMB12345 — public ID
-  name               String
-  phone              String     @unique
-  email              String     @unique
-  gender             Gender
-  password           String
-  roles              Role[]
-  status             UserStatus @default(ACTIVE)
-  fcmToken           String?
-  lastLoginAt        DateTime?
-  mustChangePassword Boolean    @default(true)
-
+  id                          String       @id @default(uuid())
+  userId                      String       @unique
+  name                        String
+  phone                       String       @unique
+  email                       String       @unique
+  gender                      Gender
+  password                    String
+  roles                       Role[]
+  status                      UserStatus   @default(ACTIVE)
+  fcmToken                    String?
+  lastLoginAt                 DateTime?
+  mustChangePassword          Boolean      @default(true)
   /// Token invalidation fence — is timestamp se purane JWT reject
-  passwordChangedAt DateTime?
-
+  passwordChangedAt           DateTime?
   /// Single-use reset token (hashed)
-  resetToken       String?
-  resetTokenExpiry DateTime?
-
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-
-  otps Otp[]
-
-  // ── Driver-specific fields
-  drivingLicenceNumber  String?
-  licenceExpiryDate     DateTime?
-  identificationDetails String?
-  transporter           String?
-  assignedVehicle       String?
-  driverDocuments       String?
-
-  // ── Employee-specific fields (populated for non-DRIVER_TRANSPORTER roles)
-  empId                      String?   // "EMP-0001" — employee public ID
-  departmentId               String?   // FK → Department
-  designationId              String?   // FK → Designation
-  reportingSeniorId          String?   // FK → User (self-ref)
-  facilityId                 String?   // FK → Location
-  dateOfJoining              DateTime?
-  address                    String?
+  resetToken                  String?
+  resetTokenExpiry            DateTime?
+  createdAt                   DateTime     @default(now())
+  updatedAt                   DateTime     @updatedAt
+  drivingLicenceNumber        String?
+  licenceExpiryDate           DateTime?
+  identificationDetails       String?
+  transporter                 String?
+  assignedVehicle             String?
+  driverDocuments             String?
+  empId                       String?
+  departmentId                String?
+  designationId               String?
+  reportingSeniorId           String?
+  facilityId                  String?
+  dateOfJoining               DateTime?
+  address                     String?
   operationalResponsibilities String?
-  profilePhoto               String?   // URL or file name
+  profilePhoto                String?
+  otps                        Otp[]
+  Department                  Department?  @relation(fields: [departmentId], references: [id], onUpdate: NoAction)
+  Designation                 Designation? @relation(fields: [designationId], references: [id], onUpdate: NoAction)
+  Location                    Location?    @relation(fields: [facilityId], references: [id], onUpdate: NoAction)
 
   @@index([email])
   @@index([phone])
@@ -51,4 +44,9 @@ model User {
   @@index([status])
   @@index([roles])
   @@index([createdAt])
+  @@index([departmentId])
+  @@index([designationId])
+  @@index([drivingLicenceNumber])
+  @@index([empId])
+  @@index([facilityId])
 }

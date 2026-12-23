@@ -1,30 +1,26 @@
-// DEPARTMENT MASTER
-// departmentId auto-sequence: "D001", "D002"...
-
-enum DepartmentStatus {
-  ACTIVE
-  INACTIVE
-}
-
 model Department {
   id             String           @id @default(uuid())
-  departmentId   String           @unique // "D001", "D002"
+  departmentId   String           @unique
   departmentName String           @unique
-  departmentCode String           @unique // short code e.g. "HR", "IT"
+  departmentCode String           @unique
   status         DepartmentStatus @default(ACTIVE)
   isDeleted      Boolean          @default(false)
   deletedAt      DateTime?
-  createdAt    DateTime       @default(now())
-  updatedAt    DateTime       @updatedAt
-
-  // All designations + assets + vehicles of this department
-  designations Designation[]
-  assets       Asset[]
-  vehicles     Vehicle[]
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  assets         Asset[]
+  designations   Designation[]
+  User           User[]
+  vehicles       Vehicle[]
 
   @@index([departmentName])
   @@index([departmentCode])
   @@index([status])
   @@index([isDeleted])
   @@index([createdAt])
+}
+
+enum DepartmentStatus {
+  ACTIVE
+  INACTIVE
 }

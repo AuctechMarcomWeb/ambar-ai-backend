@@ -1,45 +1,28 @@
-// ASSET / MACHINERY MASTER
-// assetId auto-sequence: "AST-0001", "AST-0002"...
-// AssetCategory, Location (facility) se linked
-
-enum AssetStatus {
-  ACTIVE
-  UNDER_MAINTENANCE
-  INACTIVE
-}
-
 model Asset {
-  id                  String      @id @default(uuid())
-  assetId             String      @unique  // "AST-0001"
-  assetName           String      @unique
-  assetCode           String      @unique  // short code e.g. "CNC-01"
+  id                  String        @id @default(uuid())
+  assetId             String        @unique
+  assetName           String        @unique
+  assetCode           String        @unique
   serialNumber        String?
   manufacturer        String?
   modelNumber         String?
   purchaseDate        DateTime?
   purchaseValue       Float?
   warrantyExpiry      DateTime?
-  location            String?             // physical spot within facility
-
-  // Maintenance
+  location            String?
   lastMaintenanceDate DateTime?
   nextMaintenanceDate DateTime?
-
-  status    AssetStatus @default(ACTIVE)
-  isDeleted Boolean     @default(false)
-  deletedAt DateTime?
-  createdAt DateTime    @default(now())
-  updatedAt DateTime    @updatedAt
-
-  // Relations
-  assetCategoryId String
-  assetCategory   AssetCategory @relation(fields: [assetCategoryId], references: [id])
-
-  facilityId  String?
-  facility    Location? @relation(fields: [facilityId], references: [id])
-
-  departmentId String?
-  department   Department? @relation(fields: [departmentId], references: [id])
+  status              AssetStatus   @default(ACTIVE)
+  isDeleted           Boolean       @default(false)
+  deletedAt           DateTime?
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+  assetCategoryId     String
+  facilityId          String?
+  departmentId        String?
+  assetCategory       AssetCategory @relation(fields: [assetCategoryId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  department          Department?   @relation(fields: [departmentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  facility            Location?     @relation(fields: [facilityId], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@index([assetName])
   @@index([assetCode])
@@ -50,4 +33,10 @@ model Asset {
   @@index([isDeleted])
   @@index([nextMaintenanceDate])
   @@index([createdAt])
+}
+
+enum AssetStatus {
+  ACTIVE
+  UNDER_MAINTENANCE
+  INACTIVE
 }
