@@ -1,0 +1,13 @@
+// Director AI chat history (Amber AI). One row per conversation; the whole
+// conversation (questions + answers) is stored in `turns` so it opens the same
+// in the app and the admin panel.
+model AiChat {
+  id        String   @id // made by the client (e.g. "c1735012345678") so the chat can be saved before the server answers
+  userId    String
+  title     String // first question
+  turns     Json // [{ id, question, answer?, error? }]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId, updatedAt])
+}

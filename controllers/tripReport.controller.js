@@ -128,6 +128,27 @@ async function lookups({ userIds = [], customerIds = [], vehicleIds = [] }) {
   return { users: byId(users), customers: byId(customers), vehicles: byId(vehicles) };
 }
 
+/* ── filters (all optional) ──────────────────────────────
+ * driverId    user id of the driver
+ * vehicleId   vehicle id
+ * companyId   company id (trip's company)
+ * expenseType expense type name (also accepts categoryId = ExpenseCategory id)
+ */
+const idOf = (v) => {
+  const s = typeof v === "string" ? v.trim() : "";
+  return s && s.length <= 64 ? s : null;
+};
+function filtersOf(q) {
+  return {
+    driverId: idOf(q.driverId),
+    vehicleId: idOf(q.vehicleId),
+    companyId: idOf(q.companyId),
+    categoryId: idOf(q.categoryId),
+    expenseType: typeof q.expenseType === "string" && q.expenseType.trim() ? q.expenseType.trim().slice(0, 100) : null,
+  };
+}
+const activeFilters = (f) => Object.fromEntries(Object.entries(f).filter(([, v]) => v));
+
 // Trip fields used by the delay / performance reports
 const TRIP_SELECT = {
   id: true, tripNumber: true, vehicleRegNo: true, vehicleId: true, driverId: true, customerId: true,
@@ -192,18 +213,62 @@ function tripRow(t, a, names) {
   };
 }
 
+/* ── 0. Filter options for the report screens ─────────────── */
+// GET /reports/filters → { drivers, vehicles, expenseTypes, companies } (lists for the dropdowns)
+export const getReportFilters = asyncHandler(async (req, res) => {
+  const [drivers, vehicles, categories, usedTypes, companies] = await Promise.all([
+    prisma.user.findMany({
+      where: { roles: { has: "DRIVER_TRANSPORTER" } },
+      select: { id: true, name: true },
+      orderBy: { name: "asc" },
+    }),
+    prisma.vehicle.findMany({
+      where: { isDeleted: false },
+      select: { id: true, registrationNumber: true, vehicleType: true },
+      orderBy: { registrationNumber: "asc" },
+    }),
+    prisma.expenseCategory.findMany({
+      where: { isDeleted: false },
+      select: { id: true, categoryName: true },
+      orderBy: { categoryName: "asc" },
+    }),
+    prisma.tripExpense.findMany({ distinct: ["categoryName"], select: { categoryName: true } }),
+    prisma.company.findMany({
+      where: { isDeleted: false },
+      select: { id: true, companyName: true },
+      orderBy: { companyName: "asc" },
+    }),
+  ]);
+  const typeNames = [
+    ...new Set([...categories.map((c) => c.categoryName), ...usedTypes.map((t) => t.categoryName).filter(Boolean)]),
+  ].sort((a, b) => a.localeCompare(b));
+
+  return ApiResponse.success(res, 200, "Report filters.", {
+    drivers: drivers.map((d) => ({ value: d.id, label: d.name || "Driver" })),
+    vehicles: vehicles.map((v) => ({
+      value: v.id,
+      label: v.registrationNumber,
+      ...(v.vehicleType ? { sub: v.vehicleType } : {}),
+    })),
+    expenseTypes: typeNames.map((t) => ({ value: t, label: t })),
+    companies: companies.map((c) => ({ value: c.id, label: c.companyName })),
+  });
+});
+
 /* ── 1. Expense report ───────────────────────────────────── */
 
 export const getExpenseReport = asyncHandler(async (req, res) => {
   const { start, end } = resolveRange(req.query);
   const pg = pageOf(req.query);
-  const { driverId, vehicleId, categoryId } = req.query;
+  const f = filtersOf(req.query);
+  const tripWhere = { ...(f.vehicleId ? { vehicleId: f.vehicleId } : {}), ...(f.companyId ? { companyId: f.companyId } : {}) };
 
   const where = {
     expenseDate: { gte: start, lte: end },
-    ...(driverId ? { addedBy: driverId } : {}),
-    ...(categoryId ? { expenseCategoryId: categoryId } : {}),
-    ...(vehicleId ? { trip: { vehicleId } } : {}),
+    ...(f.driverId ? { addedBy: f.driverId } : {}),
+    ...(f.categoryId ? { expenseCategoryId: f.categoryId } : {}),
+    ...(f.expenseType ? { categoryName: f.expenseType } : {}),
+    ...(Object.keys(tripWhere).length ? { trip: tripWhere } : {}),
   };
 
   const [total, agg, byType, rows] = await Promise.all([
@@ -261,6 +326,7 @@ export const getExpenseReport = asyncHandler(async (req, res) => {
 
   return ApiResponse.success(res, 200, "Expense report fetched.", data, {
     range: { startDate: start, endDate: end },
+    filters: activeFilters(f),
     summary: {
       totalAmount: agg._sum.amount || 0,
       count: total,
@@ -287,16 +353,25 @@ export const getMonthlyExpenseReport = asyncHandler(async (req, res) => {
     [year, month] = [ist.getUTCFullYear(), ist.getUTCMonth() + 1];
   }
   const { start, end } = monthRange(year, month);
+  const f = filtersOf(req.query);
+  const cond = [Prisma.sql`e."expenseDate" BETWEEN ${start} AND ${end}`];
+  if (f.driverId) cond.push(Prisma.sql`e."addedBy" = ${f.driverId}`);
+  if (f.categoryId) cond.push(Prisma.sql`e."expenseCategoryId" = ${f.categoryId}`);
+  if (f.expenseType) cond.push(Prisma.sql`e."categoryName" = ${f.expenseType}`);
+  if (f.vehicleId) cond.push(Prisma.sql`t."vehicleId" = ${f.vehicleId}`);
+  if (f.companyId) cond.push(Prisma.sql`t."companyId" = ${f.companyId}`);
+  const needTrip = f.vehicleId || f.companyId;
 
   // One grouped query in the DB: IST day + type
   const [grouped, categories] = await Promise.all([
     prisma.$queryRaw(Prisma.sql`
-      SELECT to_char(("expenseDate" AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD') AS day,
-             COALESCE("categoryName", 'Other') AS type,
-             SUM("amount")::float AS amount,
+      SELECT to_char((e."expenseDate" AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD') AS day,
+             COALESCE(e."categoryName", 'Other') AS type,
+             SUM(e."amount")::float AS amount,
              COUNT(*)::int AS count
-      FROM "TripExpense"
-      WHERE "expenseDate" BETWEEN ${start} AND ${end}
+      FROM "TripExpense" e
+      ${needTrip ? Prisma.sql`JOIN "Trip" t ON t."id" = e."tripId"` : Prisma.empty}
+      WHERE ${Prisma.join(cond, " AND ")}
       GROUP BY 1, 2
       ORDER BY 1, 2`),
     prisma.expenseCategory.findMany({
@@ -306,8 +381,10 @@ export const getMonthlyExpenseReport = asyncHandler(async (req, res) => {
     }),
   ]);
 
-  // Columns: every active type + any old type that has data
-  const types = [...new Set([...categories.map((c) => c.categoryName), ...grouped.map((g) => g.type)])];
+  // Columns: every active type + any old type that has data (only the chosen type when filtered)
+  const types = f.expenseType
+    ? [f.expenseType]
+    : [...new Set([...categories.map((c) => c.categoryName), ...grouped.map((g) => g.type)])];
 
   const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
   const byDay = {};
@@ -328,6 +405,7 @@ export const getMonthlyExpenseReport = asyncHandler(async (req, res) => {
 
   return ApiResponse.success(res, 200, "Monthly expense report fetched.", {
     month: `${year}-${String(month).padStart(2, "0")}`,
+    filters: activeFilters(f),
     types,
     rows,
     totals: {
@@ -341,10 +419,13 @@ export const getMonthlyExpenseReport = asyncHandler(async (req, res) => {
 /* ── 3 + 4. Trip based reports ───────────────────────────── */
 
 // Trips with any activity in the range (gate-in or gate-out inside it)
-const tripsInRange = (start, end) =>
+const tripsInRange = (start, end, f = {}) =>
   prisma.trip.findMany({
     where: {
       status: { not: "CANCELLED" },
+      ...(f.driverId ? { driverId: f.driverId } : {}),
+      ...(f.vehicleId ? { vehicleId: f.vehicleId } : {}),
+      ...(f.companyId ? { companyId: f.companyId } : {}),
       OR: [{ gateInAt: { gte: start, lte: end } }, { gateOutAt: { gte: start, lte: end } }],
     },
     select: TRIP_SELECT,
@@ -355,8 +436,9 @@ export const getDelayedTripsReport = asyncHandler(async (req, res) => {
   await applySlaLimits(STAGES);
   const { start, end } = resolveRange(req.query);
   const pg = pageOf(req.query);
+  const f = filtersOf(req.query);
 
-  const trips = await tripsInRange(start, end);
+  const trips = await tripsInRange(start, end, f);
   const delayed = trips
     .map((t) => ({ t, a: analyseTrip(t) }))
     .filter(({ t, a }) => !a.onTime || t.delayReason);
@@ -377,6 +459,7 @@ export const getDelayedTripsReport = asyncHandler(async (req, res) => {
     pageItems.map(({ t, a }) => tripRow(t, a, names)),
     {
       range: { startDate: start, endDate: end },
+      filters: activeFilters(f),
       summary: {
         totalTrips: trips.length,
         delayedTrips: delayed.length,
@@ -396,8 +479,9 @@ export const getTripPerformanceReport = asyncHandler(async (req, res) => {
   await applySlaLimits(STAGES);
   const { start, end } = resolveRange(req.query);
   const pg = pageOf(req.query);
+  const f = filtersOf(req.query);
 
-  const trips = await tripsInRange(start, end);
+  const trips = await tripsInRange(start, end, f);
   const analysed = trips.map((t) => ({ t, a: analyseTrip(t) }));
 
   // Driver-wise
@@ -438,6 +522,7 @@ export const getTripPerformanceReport = asyncHandler(async (req, res) => {
     pageItems.map(({ t, a }) => tripRow(t, a, names)),
     {
       range: { startDate: start, endDate: end },
+      filters: activeFilters(f),
       summary: {
         totalTrips: analysed.length,
         completedTrips: analysed.filter(({ t }) => t.status === "TRIP_COMPLETE").length,
