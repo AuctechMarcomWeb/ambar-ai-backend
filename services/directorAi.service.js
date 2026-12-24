@@ -16,6 +16,8 @@
  *   AI_EFFORT           Claude effort: low | medium | high (default low = fastest)
  *   AI_FAST             true → Claude fast mode (up to 2.5× faster output, 2× price)
  *   GEMINI_MODEL        default gemini-3.8-flash
+ *   GEMINI_FALLBACK_MODELS  tried in order when the main model is busy/down
+ *                       (comma list, default gemini-3.5-flash-lite)
  *   GEMINI_BASE_URL     optional (proxy)
  */
 import Anthropic from "@anthropic-ai/sdk";
@@ -46,6 +48,12 @@ const CLAUDE_MODEL = env("AI_MODEL") || "claude-opus-5-5";
 const EFFORT = ["low", "medium", "high"].includes(env("AI_EFFORT")) ? env("AI_EFFORT") : "low";
 const FAST = env("AI_FAST").toLowerCase() === "true";
 const GEMINI_MODEL = env("GEMINI_MODEL") || "gemini-3.8-flash";
+const GEMINI_MODELS = [
+  GEMINI_MODEL,
+  ...(env("GEMINI_FALLBACK_MODELS") || "gemini-3.5-flash-lite").split(",").map((m) => m.trim()),
+].filter((m, i, a) => m && a.indexOf(m) === i);
+// Busy / overloaded / quota for that one model → try the next Gemini model
+const GEMINI_RETRY_STATUS = new Set([429, 500, 503, 504]);
 
 const hasClaude = () => Boolean(env("ANTHROPIC_API_KEY"));
 const hasGemini = () => Boolean(env("GEMINI_API_KEY"));
@@ -436,8 +444,7 @@ async function askClaude(snapshot, history, question) {
 }
 
 async function askGemini(snapshot, history, question) {
-  const response = await getGemini().models.generateContent({
-    model: GEMINI_MODEL,
+  const request = {
     contents: [
       ...history.map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] })),
       { role: "user", parts: [{ text: question }] },
@@ -448,14 +455,29 @@ async function askGemini(snapshot, history, question) {
       responseJsonSchema: FORMAT.schema,
       maxOutputTokens: 8000,
     },
-  });
-  const text = response.text || "";
-  if (!text && response.promptFeedback?.blockReason) return { out: REFUSED, model: GEMINI_MODEL };
-  return {
-    out: parseJson(text),
-    model: response.modelVersion || GEMINI_MODEL,
-    cachedTokens: response.usageMetadata?.cachedContentTokenCount || 0,
   };
+  let lastErr = null;
+  for (const model of GEMINI_MODELS) {
+    let response;
+    try {
+      response = await getGemini().models.generateContent({ model, ...request });
+    } catch (err) {
+      lastErr = err;
+      if (GEMINI_RETRY_STATUS.has(err?.status)) {
+        console.warn(`Director AI: Gemini ${model} unavailable (${err.status}), trying next model`);
+        continue;
+      }
+      throw err;
+    }
+    const text = response.text || "";
+    if (!text && response.promptFeedback?.blockReason) return { out: REFUSED, model };
+    return {
+      out: parseJson(text),
+      model: response.modelVersion || model,
+      cachedTokens: response.usageMetadata?.cachedContentTokenCount || 0,
+    };
+  }
+  throw lastErr;
 }
 
 const PROVIDERS = { anthropic: askClaude, gemini: askGemini };
