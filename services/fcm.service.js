@@ -48,7 +48,7 @@ const buildMessage = (token, { title, body, data, priority }) => {
       },
     },
     apns: {
-      headers: { "apns-priority": urgent ? "10" : "5" },
+      headers: { "apns-priority": "10" }, // visible alert → deliver right away on iPhone
       payload: { aps: { sound: "default" } },
     },
   };
