@@ -25,39 +25,41 @@ import { populateTripById } from "./trip.controller.js";
 import { cleanInvoiceList, joinInvoices, invoiceSafe } from "../utils/invoice.js";
 
 const ADMINS = ["SUPERADMIN", "ADMIN"];
+// Admins + the Fleet Controller can correct any step of any trip
+const OVERSEERS = [...ADMINS, "FLEET_CONTROLLER"];
 
 const STEPS = {
   GATE_IN: {
     label: "Gate-In",
-    roles: ["GATE", ...ADMINS],
+    roles: ["GATE", ...OVERSEERS],
     status: "GATE_IN_COMPLETE",
     lockedMsg: "Transport Manager has already assigned this trip.",
     logAction: "GATE_IN",
   },
   ASSIGN: {
     label: "Assignment",
-    roles: ["TRANSPORT_MANAGER", ...ADMINS],
+    roles: ["TRANSPORT_MANAGER", ...OVERSEERS],
     status: "TRIP_ASSIGNED",
     lockedMsg: "Dispatch Manager has already started / completed loading.",
     logAction: "TRIP_ASSIGNED",
   },
   LOADING: {
     label: "Loading",
-    roles: ["DISPATCH", ...ADMINS],
+    roles: ["DISPATCH", ...OVERSEERS],
     status: "LOADING_COMPLETE",
     lockedMsg: "Accounts has already generated the bill.",
     logAction: "LOADING_COMPLETE",
   },
   BILL: {
     label: "Bill",
-    roles: ["ACCOUNT", "HOD", ...ADMINS],
+    roles: ["ACCOUNT", "HOD", ...OVERSEERS],
     status: "BILL_GENERATED",
     lockedMsg: "Gate has already done the Gate-Out.",
     logAction: "BILL_GENERATED",
   },
   GATE_OUT: {
     label: "Gate-Out",
-    roles: ["GATE", ...ADMINS],
+    roles: ["GATE", ...OVERSEERS],
     status: "IN_TRANSIT",
     lockedMsg: "Driver has already reached the customer.",
     logAction: "GATE_OUT",
@@ -124,7 +126,7 @@ async function loadForCorrection(req, step) {
     );
   }
 
-  const isAdmin = ADMINS.some((r) => roles.includes(r));
+  const isAdmin = OVERSEERS.some((r) => roles.includes(r));
 
   if (step === "ASSIGN") {
     // Locked once the Dispatch Manager started loading this assignment

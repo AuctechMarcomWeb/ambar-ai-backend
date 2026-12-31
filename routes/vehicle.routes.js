@@ -10,7 +10,7 @@ router.use(authenticate);
 const adminAccess = authorizeRoles("SUPERADMIN", "ADMIN");
 
 // Gate entry screen (must stay above "/:id")
-router.get("/gate", authorizeRoles("GATE"), vehicleController.getGateVehicles);
+router.get("/gate", authorizeRoles("GATE", "FLEET_CONTROLLER"), vehicleController.getGateVehicles);
 
 router.post("/",                        adminAccess, validate(createVehicleSchema),        vehicleController.createVehicle);
 router.get("/",                         adminAccess, validate(getVehiclesQuerySchema, "query"), vehicleController.getAllVehicles);

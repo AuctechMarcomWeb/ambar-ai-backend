@@ -68,7 +68,7 @@ export const createTransporter = asyncHandler(async (req, res) => {
   const transporter = await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('code:transporter'))`;
     return tx.transporter.create({
-      data: {
+      data: { createdBy: req.user.id, updatedBy: req.user.id,
         transporterCode: await nextCode(tx, "transporter", "transporterCode", "TRP-"),
         transporterName: name,
         transporterType,
@@ -134,7 +134,7 @@ export const registerVehicleAndDriver = asyncHandler(async (req, res) => {
     if (d.mode === "new") {
       const userId = await generateUserId(tx);
       driver = await tx.user.create({
-        data: {
+        data: { createdBy: req.user.id, updatedBy: req.user.id,
           userId,
           name: d.name.trim(),
           phone: d.phone.trim(),
@@ -165,13 +165,13 @@ export const registerVehicleAndDriver = asyncHandler(async (req, res) => {
       }
       driver = await tx.user.update({
         where: { id: existingDriver.id },
-        data: { assignedVehicle: regNo, transporter: transporter.transporterName },
+        data: { updatedBy: req.user.id, assignedVehicle: regNo, transporter: transporter.transporterName },
         select: { id: true, userId: true, name: true, phone: true },
       });
     }
 
     const vehicle = await tx.vehicle.create({
-      data: {
+      data: { createdBy: req.user.id, updatedBy: req.user.id,
         vehicleId: await nextCode(tx, "vehicle", "vehicleId", "VEH-"),
         registrationNumber: regNo,
         vehicleType: v.vehicleType,

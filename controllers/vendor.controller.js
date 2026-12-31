@@ -3,6 +3,7 @@
  * vendorCode auto: "VND-0001", "VND-0002"...
  */
 import prisma from "../config/db.js";
+import { withAuthors, withAuthor } from "../utils/authors.js";
 import { ApiError } from "../utils/ApiError.js";
 import { ApiResponse } from "../utils/ApiResponse.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
@@ -20,7 +21,7 @@ export const createVendor = asyncHandler(async (req, res) => {
   if (conflict) throw new ApiError(409, "Vendor name already exists.");
 
   const vendor = await prisma.vendor.create({
-    data: {
+    data: { createdBy: req.user.id, updatedBy: req.user.id,
       vendorCode:      await nextVendorCode(),
       vendorName:      vendorName.trim(),
       vendorType:      vendorType.trim(),
@@ -77,7 +78,7 @@ export const getAllVendors = asyncHandler(async (req, res) => {
     prisma.vendor.findMany({ where, orderBy: { [safeSortBy]: sortOrder }, ...(isPagination ? { skip, take: limit } : {}) }),
   ]);
 
-  return ApiResponse.success(res, 200, "Vendors fetched successfully.", vendors, {
+  return ApiResponse.success(res, 200, "Vendors fetched successfully.", await withAuthors(vendors), {
     pagination: buildPaginationMeta({ isPagination, totalRecords: total, page, limit }),
   });
 });
@@ -86,13 +87,13 @@ export const getAllVendors = asyncHandler(async (req, res) => {
 export const getVendorById = asyncHandler(async (req, res) => {
   const v = await prisma.vendor.findUnique({ where: { id: req.params.id } });
   if (!v || v.isDeleted) throw new ApiError(404, "Vendor not found.");
-  return ApiResponse.success(res, 200, "Vendor fetched successfully.", v);
+  return ApiResponse.success(res, 200, "Vendor fetched successfully.", await withAuthor(v));
 });
 
 export const getVendorByVendorCode = asyncHandler(async (req, res) => {
   const v = await prisma.vendor.findUnique({ where: { vendorCode: req.params.vendorCode.toUpperCase() } });
   if (!v || v.isDeleted) throw new ApiError(404, "Vendor not found.");
-  return ApiResponse.success(res, 200, "Vendor fetched successfully.", v);
+  return ApiResponse.success(res, 200, "Vendor fetched successfully.", await withAuthor(v));
 });
 
 /* ── Update ───────────────────────────────── */
@@ -125,7 +126,7 @@ export const updateVendor = asyncHandler(async (req, res) => {
   if (branchName       !== undefined) data.branchName       = branchName || null;
   if (paymentTerms     !== undefined) data.paymentTerms     = paymentTerms || null;
 
-  const updated = await prisma.vendor.update({ where: { id }, data });
+  const updated = await prisma.vendor.update({ where: { id }, data: { ...data, updatedBy: req.user.id } });
   return ApiResponse.success(res, 200, "Vendor updated successfully.", updated);
 });
 
@@ -133,7 +134,7 @@ export const updateVendor = asyncHandler(async (req, res) => {
 export const updateVendorStatus = asyncHandler(async (req, res) => {
   const v = await prisma.vendor.findUnique({ where: { id: req.params.id } });
   if (!v || v.isDeleted) throw new ApiError(404, "Vendor not found.");
-  const updated = await prisma.vendor.update({ where: { id: req.params.id }, data: { status: req.body.status } });
+  const updated = await prisma.vendor.update({ where: { id: req.params.id }, data: { updatedBy: req.user.id, status: req.body.status } });
   return ApiResponse.success(res, 200, "Vendor status updated successfully.", updated);
 });
 
@@ -141,14 +142,14 @@ export const updateVendorStatus = asyncHandler(async (req, res) => {
 export const softDeleteVendor = asyncHandler(async (req, res) => {
   const v = await prisma.vendor.findUnique({ where: { id: req.params.id } });
   if (!v || v.isDeleted) throw new ApiError(404, "Vendor not found.");
-  const updated = await prisma.vendor.update({ where: { id: req.params.id }, data: { isDeleted: true, deletedAt: new Date() } });
+  const updated = await prisma.vendor.update({ where: { id: req.params.id }, data: { updatedBy: req.user.id, isDeleted: true, deletedAt: new Date() } });
   return ApiResponse.success(res, 200, "Vendor deleted (soft).", updated);
 });
 
 export const restoreVendor = asyncHandler(async (req, res) => {
   const v = await prisma.vendor.findUnique({ where: { id: req.params.id } });
   if (!v || !v.isDeleted) throw new ApiError(404, "Deleted vendor not found.");
-  const updated = await prisma.vendor.update({ where: { id: req.params.id }, data: { isDeleted: false, deletedAt: null } });
+  const updated = await prisma.vendor.update({ where: { id: req.params.id }, data: { updatedBy: req.user.id, isDeleted: false, deletedAt: null } });
   return ApiResponse.success(res, 200, "Vendor restored successfully.", updated);
 });
 
@@ -181,7 +182,7 @@ export const quickCreateVendor = asyncHandler(async (req, res) => {
   }
 
   const vendor = await prisma.vendor.create({
-    data: {
+    data: { createdBy: req.user.id, updatedBy: req.user.id,
       vendorCode:    await nextVendorCode(),
       vendorName:    name,
       vendorType:    vendorType || "Other",

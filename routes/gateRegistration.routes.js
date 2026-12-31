@@ -15,7 +15,7 @@ import {
 
 const router = Router();
 router.use(authenticate);
-router.use(authorizeRoles("GATE"));
+router.use(authorizeRoles("GATE", "FLEET_CONTROLLER"));
 
 router.get("/options", c.getOptions);
 router.get("/transporters", validate(gateTransportersQuerySchema, "query"), c.getTransporters);

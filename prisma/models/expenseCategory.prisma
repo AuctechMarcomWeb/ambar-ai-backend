@@ -14,18 +14,18 @@ enum ExpenseCategoryStatus {
 }
 
 model ExpenseCategory {
-  id               String                 @id @default(uuid())
-  categoryId       String                 @unique // "EXP-0001"
-  categoryName     String                 @unique
-  categoryCode     String                 @unique
+  id               String                @id @default(uuid())
+  categoryId       String                @unique // "EXP-0001"
+  categoryName     String                @unique
+  categoryCode     String                @unique
   expenseType      ExpenseType
-  approvalRequired Boolean                @default(false)
+  approvalRequired Boolean               @default(false)
   description      String?
-  status           ExpenseCategoryStatus  @default(ACTIVE)
-  isDeleted        Boolean                @default(false)
+  status           ExpenseCategoryStatus @default(ACTIVE)
+  isDeleted        Boolean               @default(false)
   deletedAt        DateTime?
-  createdAt        DateTime               @default(now())
-  updatedAt        DateTime               @updatedAt
+  createdAt        DateTime              @default(now())
+  updatedAt        DateTime              @updatedAt
 
   @@index([categoryName])
   @@index([categoryCode])

@@ -4,6 +4,7 @@
  * All modal fields saved as-is.
  */
 import prisma from "../config/db.js";
+import { withAuthors } from "../utils/authors.js";
 import { ApiError } from "../utils/ApiError.js";
 import { ApiResponse } from "../utils/ApiResponse.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
@@ -87,7 +88,7 @@ export const createVehicle = asyncHandler(async (req, res) => {
   if (isPrivateType(req.body.ownershipType)) await assertParties(req.body);
 
   const vehicle = await prisma.vehicle.create({
-    data: { vehicleId: await nextVehicleId(), ...buildData(req.body) },
+    data: { createdBy: req.user.id, updatedBy: req.user.id, vehicleId: await nextVehicleId(), ...buildData(req.body) },
     include: INCLUDES,
   });
 
@@ -161,7 +162,8 @@ const withParties = async (list) => {
   ]);
   const c = Object.fromEntries(custs.map((x) => [x.id, x]));
   const s = Object.fromEntries(vends.map((x) => [x.id, x]));
-  return list.map((v) => ({ ...v, customer: c[v.customerId] || null, supplier: s[v.vendorId] || null }));
+  // + who added / last changed it
+  return withAuthors(list.map((v) => ({ ...v, customer: c[v.customerId] || null, supplier: s[v.vendorId] || null })));
 };
 
 /* ── Get By ID / VehicleId ────────────────── */
@@ -223,7 +225,7 @@ export const updateVehicle = asyncHandler(async (req, res) => {
     await assertDriverNameFree({ name: newDriver, forRegNo: data.registrationNumber || existing.registrationNumber });
   }
 
-  const updated = await prisma.vehicle.update({ where: { id }, data, include: INCLUDES });
+  const updated = await prisma.vehicle.update({ where: { id }, data: { ...data, updatedBy: req.user.id }, include: INCLUDES });
   return ApiResponse.success(res, 200, "Vehicle updated successfully.", (await withParties([updated]))[0]);
 });
 
@@ -231,7 +233,7 @@ export const updateVehicle = asyncHandler(async (req, res) => {
 export const updateVehicleStatus = asyncHandler(async (req, res) => {
   const v = await prisma.vehicle.findUnique({ where: { id: req.params.id } });
   if (!v || v.isDeleted) throw new ApiError(404, "Vehicle not found.");
-  const updated = await prisma.vehicle.update({ where: { id: req.params.id }, data: { operationalStatus: req.body.operationalStatus }, include: INCLUDES });
+  const updated = await prisma.vehicle.update({ where: { id: req.params.id }, data: { updatedBy: req.user.id, operationalStatus: req.body.operationalStatus }, include: INCLUDES });
   return ApiResponse.success(res, 200, "Vehicle operational status updated.", updated);
 });
 
@@ -239,7 +241,7 @@ export const updateVehicleStatus = asyncHandler(async (req, res) => {
 export const updateVehicleAvailability = asyncHandler(async (req, res) => {
   const v = await prisma.vehicle.findUnique({ where: { id: req.params.id } });
   if (!v || v.isDeleted) throw new ApiError(404, "Vehicle not found.");
-  const updated = await prisma.vehicle.update({ where: { id: req.params.id }, data: { currentAvailability: req.body.currentAvailability }, include: INCLUDES });
+  const updated = await prisma.vehicle.update({ where: { id: req.params.id }, data: { updatedBy: req.user.id, currentAvailability: req.body.currentAvailability }, include: INCLUDES });
   return ApiResponse.success(res, 200, "Vehicle availability updated.", updated);
 });
 
@@ -247,14 +249,14 @@ export const updateVehicleAvailability = asyncHandler(async (req, res) => {
 export const softDeleteVehicle = asyncHandler(async (req, res) => {
   const v = await prisma.vehicle.findUnique({ where: { id: req.params.id } });
   if (!v || v.isDeleted) throw new ApiError(404, "Vehicle not found.");
-  const updated = await prisma.vehicle.update({ where: { id: req.params.id }, data: { isDeleted: true, deletedAt: new Date() } });
+  const updated = await prisma.vehicle.update({ where: { id: req.params.id }, data: { updatedBy: req.user.id, isDeleted: true, deletedAt: new Date() } });
   return ApiResponse.success(res, 200, "Vehicle deleted (soft).", updated);
 });
 
 export const restoreVehicle = asyncHandler(async (req, res) => {
   const v = await prisma.vehicle.findUnique({ where: { id: req.params.id } });
   if (!v || !v.isDeleted) throw new ApiError(404, "Deleted vehicle not found.");
-  const updated = await prisma.vehicle.update({ where: { id: req.params.id }, data: { isDeleted: false, deletedAt: null }, include: INCLUDES });
+  const updated = await prisma.vehicle.update({ where: { id: req.params.id }, data: { updatedBy: req.user.id, isDeleted: false, deletedAt: null }, include: INCLUDES });
   return ApiResponse.success(res, 200, "Vehicle restored.", updated);
 });
 

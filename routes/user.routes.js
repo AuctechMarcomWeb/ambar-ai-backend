@@ -42,7 +42,7 @@ router.get(
 // Dispatch managers list – allowed for the Transport Manager assign flow
 router.get(
   "/dispatch-managers",
-  authorizeRoles("TRANSPORT_MANAGER", "SUPERADMIN", "ADMIN"),
+  authorizeRoles("TRANSPORT_MANAGER", "FLEET_CONTROLLER", "SUPERADMIN", "ADMIN"),
   userController.getDispatchManagers,
 );
 

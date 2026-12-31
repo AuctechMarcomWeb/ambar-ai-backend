@@ -48,6 +48,11 @@ const TRIP_INCLUDE = {
   expenses: { orderBy: { expenseDate:  "asc" } },
 };
 
+// The assigned Dispatch Manager – or the Fleet Controller, who can do any
+// step for any trip (the log keeps the Fleet Controller's own name).
+const canActForDispatch = (req, trip) =>
+  trip.dispatchManagerId === req.user.id || (req.user.roles || []).includes("FLEET_CONTROLLER");
+
 // ── Add log helper
 async function addLog(tx, tripId, action, performedBy, note = null, photoUrl = null, metadata = null) {
   return tx.tripLog.create({
@@ -476,7 +481,7 @@ export const gateEntry = asyncHandler(async (req, res) => {
       const remember = {};
       if (createData.customerId && vehicle.customerId !== createData.customerId) remember.customerId = createData.customerId;
       if (createData.vendorId && vehicle.vendorId !== createData.vendorId) remember.vendorId = createData.vendorId;
-      if (Object.keys(remember).length) await tx.vehicle.update({ where: { id: vehicle.id }, data: remember });
+      if (Object.keys(remember).length) await tx.vehicle.update({ where: { id: vehicle.id }, data: { ...remember, updatedBy: req.user.id } });
     }
     const prev = closedReturns[0];
     await addLog(tx, t.id, "ARRIVED_AT_FACTORY", gateUserId, "Registered vehicle entered at gate", gateInPhoto, {
@@ -680,7 +685,7 @@ export const startLoading = asyncHandler(async (req, res) => {
 
   const trip = await prisma.trip.findUnique({ where: { id: tripId } });
   if (!trip) throw new ApiError(404, "Trip not found.");
-  if (trip.dispatchManagerId !== userId) throw new ApiError(403, "This trip is not assigned to you.");
+  if (!canActForDispatch(req, trip)) throw new ApiError(403, "This trip is not assigned to you.");
   if (trip.status !== "TRIP_ASSIGNED") throw new ApiError(400, `Cannot start loading at status: ${trip.status}`);
 
   // Inward vehicles are unloaded at the factory – same step, other name
@@ -732,7 +737,7 @@ export const revertStartLoading = asyncHandler(async (req, res) => {
 
   const trip = await prisma.trip.findUnique({ where: { id: tripId } });
   if (!trip) throw new ApiError(404, "Trip not found.");
-  if (!isAdmin && trip.dispatchManagerId !== userId) throw new ApiError(403, "This trip is not assigned to you.");
+  if (!isAdmin && !canActForDispatch(req, trip)) throw new ApiError(403, "This trip is not assigned to you.");
   const word = trip.movementCategory === "INLOADING" ? "Unloading" : "Loading";
   if (trip.status !== "TRIP_ASSIGNED") {
     throw new ApiError(409, `${word} can no longer be reverted (trip is now ${trip.status.replace(/_/g, " ").toLowerCase()}).`);
@@ -774,7 +779,7 @@ export const updateDispatchDetails = asyncHandler(async (req, res) => {
 
   const trip = await prisma.trip.findUnique({ where: { id: tripId } });
   if (!trip) throw new ApiError(404, "Trip not found.");
-  if (trip.dispatchManagerId !== userId) throw new ApiError(403, "This trip is not assigned to you.");
+  if (!canActForDispatch(req, trip)) throw new ApiError(403, "This trip is not assigned to you.");
   if (trip.status !== "TRIP_ASSIGNED") throw new ApiError(400, `Cannot edit details at status: ${trip.status}`);
 
   const changes = {};
@@ -852,7 +857,7 @@ export const loadingComplete = asyncHandler(async (req, res) => {
 
   const trip = await prisma.trip.findUnique({ where: { id: tripId } });
   if (!trip) throw new ApiError(404, "Trip not found.");
-  if (trip.dispatchManagerId !== userId) throw new ApiError(403, "This trip is not assigned to you.");
+  if (!canActForDispatch(req, trip)) throw new ApiError(403, "This trip is not assigned to you.");
   if (trip.status !== "TRIP_ASSIGNED") throw new ApiError(400, `Cannot complete loading at status: ${trip.status}`);
   if (trip.movementCategory !== "INLOADING" && !trip.customerId) {
     throw new ApiError(422, "Select the customer before completing loading.");
@@ -1494,7 +1499,7 @@ export const forceEndTrip = asyncHandler(async (req, res) => {
   
   // Only Gate, Admin, or Superadmin can force-end a trip
   const roles = req.user.roles || [];
-  const canForceEnd = roles.includes("GATE") || roles.includes("ADMIN") || roles.includes("SUPERADMIN");
+  const canForceEnd = ["GATE", "FLEET_CONTROLLER", "ADMIN", "SUPERADMIN"].some((r) => roles.includes(r));
   if (!canForceEnd) {
     throw new ApiError(403, "Only Gate or Admin can force-end a trip.");
   }

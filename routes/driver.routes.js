@@ -10,7 +10,7 @@ router.use(authenticate);
 const adminAccess = authorizeRoles("SUPERADMIN", "ADMIN");
 
 // Gate entry screen driver picker (must stay above "/:id")
-router.get("/gate", authorizeRoles("GATE"), driverController.getGateDrivers);
+router.get("/gate", authorizeRoles("GATE", "FLEET_CONTROLLER"), driverController.getGateDrivers);
 
 router.post("/",                      adminAccess, validate(createDriverSchema),         driverController.createDriver);
 router.get("/",                       adminAccess, validate(getDriversQuerySchema, "query"), driverController.getAllDrivers);

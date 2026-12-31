@@ -3,6 +3,7 @@
  * transporterCode auto: "TRP-0001", "TRP-0002"...
  */
 import prisma from "../config/db.js";
+import { withAuthors, withAuthor } from "../utils/authors.js";
 import { Prisma } from "../generated/prisma/index.js";
 import { ApiError } from "../utils/ApiError.js";
 import { ApiResponse } from "../utils/ApiResponse.js";
@@ -27,7 +28,7 @@ export const createTransporter = asyncHandler(async (req, res) => {
   if (conflict) throw new ApiError(409, "Transporter name already exists.");
 
   const transporter = await prisma.transporter.create({
-    data: {
+    data: { createdBy: req.user.id, updatedBy: req.user.id,
       transporterCode:  await nextTransporterCode(),
       transporterName:  transporterName.trim(),
       contactPerson:    contactPerson || null,
@@ -83,7 +84,7 @@ export const getAllTransporters = asyncHandler(async (req, res) => {
     prisma.transporter.findMany({ where, orderBy: { [safeSortBy]: sortOrder }, ...(isPagination ? { skip, take: limit } : {}) }),
   ]);
 
-  return ApiResponse.success(res, 200, "Transporters fetched successfully.", transporters, {
+  return ApiResponse.success(res, 200, "Transporters fetched successfully.", await withAuthors(transporters), {
     pagination: buildPaginationMeta({ isPagination, totalRecords: total, page, limit }),
   });
 });
@@ -92,13 +93,13 @@ export const getAllTransporters = asyncHandler(async (req, res) => {
 export const getTransporterById = asyncHandler(async (req, res) => {
   const t = await prisma.transporter.findUnique({ where: { id: req.params.id } });
   if (!t || t.isDeleted) throw new ApiError(404, "Transporter not found.");
-  return ApiResponse.success(res, 200, "Transporter fetched successfully.", t);
+  return ApiResponse.success(res, 200, "Transporter fetched successfully.", await withAuthor(t));
 });
 
 export const getTransporterByCode = asyncHandler(async (req, res) => {
   const t = await prisma.transporter.findUnique({ where: { transporterCode: req.params.transporterCode.toUpperCase() } });
   if (!t || t.isDeleted) throw new ApiError(404, "Transporter not found.");
-  return ApiResponse.success(res, 200, "Transporter fetched successfully.", t);
+  return ApiResponse.success(res, 200, "Transporter fetched successfully.", await withAuthor(t));
 });
 
 /* ── Update ───────────────────────────────── */
@@ -130,7 +131,7 @@ export const updateTransporter = asyncHandler(async (req, res) => {
   if (ifscCode         !== undefined) data.ifscCode         = ifscCode?.toUpperCase().trim() || null;
   if (branchName       !== undefined) data.branchName       = s(branchName);
 
-  const updated = await prisma.transporter.update({ where: { id }, data });
+  const updated = await prisma.transporter.update({ where: { id }, data: { ...data, updatedBy: req.user.id } });
   return ApiResponse.success(res, 200, "Transporter updated successfully.", updated);
 });
 
@@ -138,7 +139,7 @@ export const updateTransporter = asyncHandler(async (req, res) => {
 export const updateTransporterStatus = asyncHandler(async (req, res) => {
   const t = await prisma.transporter.findUnique({ where: { id: req.params.id } });
   if (!t || t.isDeleted) throw new ApiError(404, "Transporter not found.");
-  const updated = await prisma.transporter.update({ where: { id: req.params.id }, data: { status: req.body.status } });
+  const updated = await prisma.transporter.update({ where: { id: req.params.id }, data: { updatedBy: req.user.id, status: req.body.status } });
   return ApiResponse.success(res, 200, "Transporter status updated successfully.", updated);
 });
 
@@ -146,14 +147,14 @@ export const updateTransporterStatus = asyncHandler(async (req, res) => {
 export const softDeleteTransporter = asyncHandler(async (req, res) => {
   const t = await prisma.transporter.findUnique({ where: { id: req.params.id } });
   if (!t || t.isDeleted) throw new ApiError(404, "Transporter not found.");
-  const updated = await prisma.transporter.update({ where: { id: req.params.id }, data: { isDeleted: true, deletedAt: new Date() } });
+  const updated = await prisma.transporter.update({ where: { id: req.params.id }, data: { updatedBy: req.user.id, isDeleted: true, deletedAt: new Date() } });
   return ApiResponse.success(res, 200, "Transporter deleted (soft).", updated);
 });
 
 export const restoreTransporter = asyncHandler(async (req, res) => {
   const t = await prisma.transporter.findUnique({ where: { id: req.params.id } });
   if (!t || !t.isDeleted) throw new ApiError(404, "Deleted transporter not found.");
-  const updated = await prisma.transporter.update({ where: { id: req.params.id }, data: { isDeleted: false, deletedAt: null } });
+  const updated = await prisma.transporter.update({ where: { id: req.params.id }, data: { updatedBy: req.user.id, isDeleted: false, deletedAt: null } });
   return ApiResponse.success(res, 200, "Transporter restored successfully.", updated);
 });
 

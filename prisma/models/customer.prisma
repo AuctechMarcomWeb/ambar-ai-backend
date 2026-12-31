@@ -8,7 +8,7 @@ model Customer {
   gstNumber       String?
   panNumber       String?
   distance        String?
-  travelTime      String?        // travel time from factory, e.g. "4" (hours) or "4 hr 30 min"
+  travelTime      String? // travel time from factory, e.g. "4" (hours) or "4 hr 30 min"
   billingAddress  String?
   shippingAddress String?
   state           String?
@@ -19,6 +19,8 @@ model Customer {
   deletedAt       DateTime?
   createdAt       DateTime       @default(now())
   updatedAt       DateTime       @updatedAt
+  createdBy       String? // user who added it (Fleet Controller tracking)
+  updatedBy       String? // user who last changed it
 
   @@index([partyName])
   @@index([mobileNumber])
@@ -27,6 +29,7 @@ model Customer {
   @@index([status])
   @@index([isDeleted])
   @@index([createdAt])
+  @@index([createdBy])
 }
 
 enum CustomerStatus {

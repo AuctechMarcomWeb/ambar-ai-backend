@@ -32,7 +32,7 @@ export const tripInvoices = (trip) => {
 export const joinInvoices = (list) => (list.length ? list.join(", ") : null);
 
 // Roles that may see invoices even if they also have GATE
-const INVOICE_ROLES = ["SUPERADMIN", "ADMIN", "ACCOUNT", "HOD", "DIRECTOR", "TRANSPORT_MANAGER", "DISPATCH"];
+const INVOICE_ROLES = ["SUPERADMIN", "ADMIN", "ACCOUNT", "HOD", "DIRECTOR", "TRANSPORT_MANAGER", "DISPATCH", "FLEET_CONTROLLER"];
 
 export const hidesInvoices = (roles = []) =>
   roles.includes("GATE") && !roles.some((r) => INVOICE_ROLES.includes(r));

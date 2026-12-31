@@ -15,7 +15,7 @@ import {
 
 const router = Router();
 router.use(authenticate);
-router.use(authorizeRoles("GATE"));
+router.use(authorizeRoles("GATE", "FLEET_CONTROLLER"));
 
 router.post("/",          validate(createGateVisitSchema),           gateVisitController.createGateVisit);
 router.get("/",           validate(getGateVisitsQuerySchema, "query"), gateVisitController.getGateVisits);

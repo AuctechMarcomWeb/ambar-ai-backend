@@ -44,7 +44,7 @@ export const createUser = asyncHandler(async (req, res) => {
   const password = await hashPassword(generateInitialPassword(name.trim()));
 
   const user = await prisma.user.create({
-    data: {
+    data: { createdBy: req.user.id, updatedBy: req.user.id,
       userId,
       name: name.trim(),
       phone: normalizedPhone,
@@ -267,7 +267,7 @@ export const updateUser = asyncHandler(async (req, res) => {
     data.phone = normalized;
   }
 
-  const updated = await prisma.user.update({ where: { id }, data });
+  const updated = await prisma.user.update({ where: { id }, data: { ...data, updatedBy: req.user.id } });
   return ApiResponse.success(res, 200, "User updated successfully.", sanitizeUser(updated));
 });
 
@@ -292,7 +292,7 @@ export const updateUserStatus = asyncHandler(async (req, res) => {
 
   const updated = await prisma.user.update({
     where: { id },
-    data: {
+    data: { updatedBy: req.user.id,
       status,
       // Inactive hote hi saare tokens invalidate
       ...(status === "INACTIVE" ? { passwordChangedAt: new Date() } : {}),

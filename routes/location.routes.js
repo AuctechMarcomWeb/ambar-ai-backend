@@ -25,7 +25,7 @@ router.post("/", adminAccess, validate(createLocationSchema), locationController
 
 // GET /
 // GATE: read-only list for the gate Add Vehicle location dropdown
-router.get("/", authorizeRoles("SUPERADMIN", "ADMIN", "GATE"), validate(getLocationsQuerySchema, "query"), locationController.getAllLocations);
+router.get("/", authorizeRoles("SUPERADMIN", "ADMIN", "GATE", "FLEET_CONTROLLER"), validate(getLocationsQuerySchema, "query"), locationController.getAllLocations);
 
 // GET /by-location-id/:locationId  — specific BEFORE /:id
 router.get("/by-location-id/:locationId", adminAccess, locationController.getLocationByLocationId);

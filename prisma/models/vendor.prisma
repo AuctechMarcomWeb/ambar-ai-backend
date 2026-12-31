@@ -20,6 +20,8 @@ model Vendor {
   deletedAt       DateTime?
   createdAt       DateTime     @default(now())
   updatedAt       DateTime     @updatedAt
+  createdBy       String? // user who added it (Fleet Controller tracking)
+  updatedBy       String? // user who last changed it
 
   @@index([vendorName])
   @@index([vendorType])
@@ -28,6 +30,7 @@ model Vendor {
   @@index([status])
   @@index([isDeleted])
   @@index([createdAt])
+  @@index([createdBy])
 }
 
 enum VendorStatus {

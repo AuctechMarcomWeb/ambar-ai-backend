@@ -9,6 +9,7 @@
  *   address, operationalResponsibilities, profilePhoto
  */
 import prisma from "../config/db.js";
+import { withAuthors, withAuthor } from "../utils/authors.js";
 import { ApiError } from "../utils/ApiError.js";
 import { ApiResponse } from "../utils/ApiResponse.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
@@ -24,7 +25,7 @@ const EMP_SELECT = {
   id: true, userId: true, empId: true, name: true, phone: true,
   email: true, gender: true, roles: true, status: true,
   mustChangePassword: true, lastLoginAt: true,
-  createdAt: true, updatedAt: true,
+  createdAt: true, updatedAt: true, createdBy: true, updatedBy: true,
   // Employee-specific
   departmentId: true, designationId: true, reportingSeniorId: true,
   facilityId: true, dateOfJoining: true, address: true,
@@ -97,7 +98,7 @@ export const createEmployee = asyncHandler(async (req, res) => {
   const hashedPass    = await hashPassword(plainPassword);
 
   const employee = await prisma.user.create({
-    data: {
+    data: { createdBy: req.user.id, updatedBy: req.user.id,
       userId,
       empId,
       name:                       name.trim(),
@@ -177,7 +178,7 @@ export const getAllEmployees = asyncHandler(async (req, res) => {
   // Populate relations for all employees
   const populated = await Promise.all(employees.map(populateEmployee));
 
-  return ApiResponse.success(res, 200, "Employees fetched successfully.", populated, {
+  return ApiResponse.success(res, 200, "Employees fetched successfully.", await withAuthors(populated), {
     pagination: buildPaginationMeta({ isPagination, totalRecords: total, page, limit }),
   });
 });
@@ -189,7 +190,7 @@ export const getEmployeeById = asyncHandler(async (req, res) => {
     select: EMP_SELECT,
   });
   if (!employee) throw new ApiError(404, "Employee not found.");
-  return ApiResponse.success(res, 200, "Employee fetched successfully.", await populateEmployee(employee));
+  return ApiResponse.success(res, 200, "Employee fetched successfully.", await withAuthor(await populateEmployee(employee)));
 });
 
 export const getEmployeeByEmpId = asyncHandler(async (req, res) => {
@@ -198,7 +199,7 @@ export const getEmployeeByEmpId = asyncHandler(async (req, res) => {
     select: EMP_SELECT,
   });
   if (!employee) throw new ApiError(404, "Employee not found.");
-  return ApiResponse.success(res, 200, "Employee fetched successfully.", await populateEmployee(employee));
+  return ApiResponse.success(res, 200, "Employee fetched successfully.", await withAuthor(await populateEmployee(employee)));
 });
 
 /* ── Update Employee ──────────────────────── */
@@ -251,7 +252,7 @@ export const updateEmployee = asyncHandler(async (req, res) => {
   if (operationalResponsibilities !== undefined) data.operationalResponsibilities = operationalResponsibilities || null;
   if (profilePhoto              !== undefined) data.profilePhoto              = profilePhoto || null;
 
-  const updated = await prisma.user.update({ where: { id }, data, select: EMP_SELECT });
+  const updated = await prisma.user.update({ where: { id }, data: { ...data, updatedBy: req.user.id }, select: EMP_SELECT });
   return ApiResponse.success(res, 200, "Employee updated successfully.", await populateEmployee(updated));
 });
 
@@ -268,7 +269,7 @@ export const updateEmployeeStatus = asyncHandler(async (req, res) => {
 
   const updated = await prisma.user.update({
     where: { id },
-    data: {
+    data: { updatedBy: req.user.id,
       status,
       ...(status === "INACTIVE" ? { passwordChangedAt: new Date() } : {}),
     },
@@ -291,7 +292,7 @@ export const deleteEmployee = asyncHandler(async (req, res) => {
   // Soft delete — INACTIVE + token invalidate
   await prisma.user.update({
     where: { id },
-    data: { status: "INACTIVE", passwordChangedAt: new Date() },
+    data: { updatedBy: req.user.id, status: "INACTIVE", passwordChangedAt: new Date() },
   });
   await prisma.otp.deleteMany({ where: { userId: id } });
 

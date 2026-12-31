@@ -8,6 +8,8 @@
  *   DISPATCH           : startLoading, loadingComplete
  *   HOD/EMPLOYEE/ADMIN : generateBill (account role)
  *   SUPERADMIN/ADMIN   : getTrips (all), getTripById
+ *   FLEET_CONTROLLER   : can do the Gate / TM / Dispatch / Accounts steps too
+ *                        (logged under their own name for tracking)
  */
 
 import { Router } from "express";
@@ -70,17 +72,17 @@ router.get(
 // ── Gate Man endpoints
 router.post(
   "/gate-in",
-  authorizeRoles("GATE", "SUPERADMIN", "ADMIN"),
+  authorizeRoles("GATE", "FLEET_CONTROLLER", "SUPERADMIN", "ADMIN"),
   validate(gateInSchema),
   tripController.gateIn,
 );
 
-const gateAccess = authorizeRoles("GATE");
+const gateAccess = authorizeRoles("GATE", "FLEET_CONTROLLER");
 router.post("/gate-entry", gateAccess, validate(gateEntrySchema), tripController.gateEntry);
 
 router.post(
   "/gate-out",
-  authorizeRoles("GATE", "SUPERADMIN", "ADMIN"),
+  authorizeRoles("GATE", "FLEET_CONTROLLER", "SUPERADMIN", "ADMIN"),
   validate(gateOutSchema),
   tripController.gateOut,
 );
@@ -90,21 +92,21 @@ router.post("/verify-invoice", gateAccess, validate(verifyInvoiceSchema), tripCo
 
 router.post(
   "/force-end-trip",
-  authorizeRoles("GATE", "SUPERADMIN", "ADMIN"),
+  authorizeRoles("GATE", "FLEET_CONTROLLER", "SUPERADMIN", "ADMIN"),
   tripController.forceEndTrip,
 );
 
 // ── Transport Manager endpoints
 router.post(
   "/acknowledge-delay",
-  authorizeRoles("TRANSPORT_MANAGER", "DISPATCH", "ACCOUNT", "SUPERADMIN", "ADMIN"),
+  authorizeRoles("TRANSPORT_MANAGER", "DISPATCH", "ACCOUNT", "FLEET_CONTROLLER", "SUPERADMIN", "ADMIN"),
   validate(acknowledgeDelaySchema),
   tripController.acknowledgeDelay,
 );
 
 router.post(
   "/assign-to-dispatch",
-  authorizeRoles("TRANSPORT_MANAGER", "SUPERADMIN", "ADMIN"),
+  authorizeRoles("TRANSPORT_MANAGER", "FLEET_CONTROLLER", "SUPERADMIN", "ADMIN"),
   validate(assignToDispatchSchema),
   tripController.assignToDispatch,
 );
@@ -112,7 +114,7 @@ router.post(
 // ── Dispatch Manager endpoints
 router.post(
   "/start-loading",
-  authorizeRoles("DISPATCH", "SUPERADMIN", "ADMIN"),
+  authorizeRoles("DISPATCH", "FLEET_CONTROLLER", "SUPERADMIN", "ADMIN"),
   validate(startLoadingSchema),
   tripController.startLoading,
 );
@@ -120,21 +122,21 @@ router.post(
 // Start Loading tapped by mistake → back to waiting (reason required)
 router.post(
   "/revert-start-loading",
-  authorizeRoles("DISPATCH", "SUPERADMIN", "ADMIN"),
+  authorizeRoles("DISPATCH", "FLEET_CONTROLLER", "SUPERADMIN", "ADMIN"),
   validate(revertStartLoadingSchema),
   tripController.revertStartLoading,
 );
 
 router.post(
   "/update-dispatch-details",
-  authorizeRoles("DISPATCH", "SUPERADMIN", "ADMIN"),
+  authorizeRoles("DISPATCH", "FLEET_CONTROLLER", "SUPERADMIN", "ADMIN"),
   validate(updateDispatchDetailsSchema),
   tripController.updateDispatchDetails,
 );
 
 router.post(
   "/loading-complete",
-  authorizeRoles("DISPATCH", "SUPERADMIN", "ADMIN"),
+  authorizeRoles("DISPATCH", "FLEET_CONTROLLER", "SUPERADMIN", "ADMIN"),
   validate(loadingCompleteSchema),
   tripController.loadingComplete,
 );
@@ -142,7 +144,7 @@ router.post(
 // ── Account (Bill generation)
 router.post(
   "/generate-bill",
-  authorizeRoles("ACCOUNT", "HOD", "ADMIN", "SUPERADMIN"),
+  authorizeRoles("ACCOUNT", "HOD", "FLEET_CONTROLLER", "ADMIN", "SUPERADMIN"),
   validate(generateBillSchema),
   tripController.generateBill,
 );
@@ -150,7 +152,7 @@ router.post(
 // ── Corrections: Gate / TM / Dispatch / Accounts edit or cancel their own step
 // (step-wise role + "next role has not acted yet" checks are in the controller)
 const correctionAccess = authorizeRoles(
-  "GATE", "TRANSPORT_MANAGER", "DISPATCH", "ACCOUNT", "HOD", "SUPERADMIN", "ADMIN",
+  "GATE", "TRANSPORT_MANAGER", "DISPATCH", "ACCOUNT", "HOD", "FLEET_CONTROLLER", "SUPERADMIN", "ADMIN",
 );
 router.post("/edit-step", correctionAccess, validate(editTripStepSchema), editTripStep);
 router.post("/undo-step", correctionAccess, validate(undoTripStepSchema), undoTripStep);

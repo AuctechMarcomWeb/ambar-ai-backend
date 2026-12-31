@@ -111,13 +111,18 @@ const minsBetween = (a, b) => (a && b ? Math.max(0, Math.round((new Date(b) - ne
 // Road time factory → customer (driver starts at gate-out)
 const actualTravelMins = (t) => minsBetween(t.inTransitAt || t.gateOutAt, t.arrivedAtCustomerAt);
 
-const userName = (map, id) => (id && map[id]?.name) || "-";
+// Steps the Fleet Controller did for another role are tagged, for tracking
+const userName = (map, id) => {
+  const u = id && map[id];
+  if (!u?.name) return "-";
+  return (u.roles || []).includes("FLEET_CONTROLLER") ? `${u.name} (Fleet Controller)` : u.name;
+};
 
 async function lookups({ userIds = [], customerIds = [], vehicleIds = [] }) {
   const uniq = (a) => [...new Set(a.filter(Boolean))];
   const [users, customers, vehicles] = await Promise.all([
     uniq(userIds).length
-      ? prisma.user.findMany({ where: { id: { in: uniq(userIds) } }, select: { id: true, name: true } })
+      ? prisma.user.findMany({ where: { id: { in: uniq(userIds) } }, select: { id: true, name: true, roles: true } })
       : [],
     uniq(customerIds).length
       ? prisma.customer.findMany({ where: { id: { in: uniq(customerIds) } }, select: { id: true, partyName: true } })

@@ -11,7 +11,7 @@ const adminAccess = authorizeRoles("SUPERADMIN", "ADMIN");
 
 router.post("/",                          adminAccess, validate(createCustomerSchema),         customerController.createCustomer);
 // Dispatch Manager / Gate: add a missing customer while choosing it for a trip
-router.post("/quick",                     authorizeRoles("DISPATCH", "GATE", "SUPERADMIN", "ADMIN"), validate(quickCreateCustomerSchema), customerController.quickCreateCustomer);
+router.post("/quick",                     authorizeRoles("DISPATCH", "GATE", "FLEET_CONTROLLER", "SUPERADMIN", "ADMIN"), validate(quickCreateCustomerSchema), customerController.quickCreateCustomer);
 router.get("/",                            validate(getCustomersQuerySchema, "query"), customerController.getAllCustomers);
 router.get("/by-party-code/:partyCode",   adminAccess, customerController.getCustomerByPartyCode);
 router.get("/:id",                        adminAccess, customerController.getCustomerById);

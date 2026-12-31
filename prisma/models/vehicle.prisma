@@ -44,6 +44,8 @@ model Vehicle {
   deletedAt           DateTime?
   createdAt           DateTime                 @default(now())
   updatedAt           DateTime                 @updatedAt
+  createdBy           String? // user who added it (Fleet Controller tracking)
+  updatedBy           String? // user who last changed it
   department          Department?              @relation(fields: [departmentId], references: [id], onUpdate: NoAction)
   facility            Location?                @relation("VehicleFacility", fields: [facilityId], references: [id], onUpdate: NoAction)
 
@@ -56,6 +58,7 @@ model Vehicle {
   @@index([currentAvailability])
   @@index([isDeleted])
   @@index([createdAt])
+  @@index([createdBy])
 }
 
 enum VehicleOperationalStatus {

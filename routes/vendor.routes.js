@@ -20,7 +20,7 @@ router.get("/:id",                        vendorController.getVendorById);
 // POST/PATCH/DELETE - Admin only (auth required)
 router.post("/",                authenticate, adminAccess, validate(createVendorSchema),    vendorController.createVendor);
 // Gate: add a missing supplier at inward gate-in
-router.post("/quick",           authenticate, authorizeRoles("GATE", "SUPERADMIN", "ADMIN"), validate(quickCreateVendorSchema), vendorController.quickCreateVendor);
+router.post("/quick",           authenticate, authorizeRoles("GATE", "FLEET_CONTROLLER", "SUPERADMIN", "ADMIN"), validate(quickCreateVendorSchema), vendorController.quickCreateVendor);
 router.patch("/:id",            authenticate, adminAccess, validate(updateVendorSchema),     vendorController.updateVendor);
 router.patch("/:id/status",     authenticate, adminAccess, validate(updateStatusSchema),     vendorController.updateVendorStatus);
 router.patch("/:id/restore",    authenticate, adminAccess, vendorController.restoreVendor);

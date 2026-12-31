@@ -3,6 +3,7 @@
  * partyCode auto: "PTY-0001", "PTY-0002"...
  */
 import prisma from "../config/db.js";
+import { withAuthors, withAuthor } from "../utils/authors.js";
 import { ApiError } from "../utils/ApiError.js";
 import { ApiResponse } from "../utils/ApiResponse.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
@@ -21,7 +22,7 @@ export const createCustomer = asyncHandler(async (req, res) => {
   if (conflict) throw new ApiError(409, "Party name already exists.");
 
   const customer = await prisma.customer.create({
-    data: {
+    data: { createdBy: req.user.id, updatedBy: req.user.id,
       partyCode:       await nextPartyCode(),
       partyName:       partyName.trim(),
       contactPerson:   contactPerson || null,
@@ -81,7 +82,7 @@ export const getAllCustomers = asyncHandler(async (req, res) => {
     }),
   ]);
 
-  return ApiResponse.success(res, 200, "Customers fetched successfully.", await withPrivateVehicles(customers), {
+  return ApiResponse.success(res, 200, "Customers fetched successfully.", await withAuthors(await withPrivateVehicles(customers)), {
     pagination: buildPaginationMeta({ isPagination, totalRecords: total, page, limit }),
   });
 });
@@ -104,13 +105,13 @@ const withPrivateVehicles = async (list) => {
 export const getCustomerById = asyncHandler(async (req, res) => {
   const c = await prisma.customer.findUnique({ where: { id: req.params.id } });
   if (!c || c.isDeleted) throw new ApiError(404, "Customer not found.");
-  return ApiResponse.success(res, 200, "Customer fetched successfully.", (await withPrivateVehicles([c]))[0]);
+  return ApiResponse.success(res, 200, "Customer fetched successfully.", await withAuthor((await withPrivateVehicles([c]))[0]));
 });
 
 export const getCustomerByPartyCode = asyncHandler(async (req, res) => {
   const c = await prisma.customer.findUnique({ where: { partyCode: req.params.partyCode.toUpperCase() } });
   if (!c || c.isDeleted) throw new ApiError(404, "Customer not found.");
-  return ApiResponse.success(res, 200, "Customer fetched successfully.", (await withPrivateVehicles([c]))[0]);
+  return ApiResponse.success(res, 200, "Customer fetched successfully.", await withAuthor((await withPrivateVehicles([c]))[0]));
 });
 
 /* ── Update ───────────────────────────────── */
@@ -143,7 +144,7 @@ export const updateCustomer = asyncHandler(async (req, res) => {
   if (city            !== undefined) data.city            = city || null;
   if (pincode         !== undefined) data.pincode         = pincode ? String(pincode) : null;
 
-  const updated = await prisma.customer.update({ where: { id }, data });
+  const updated = await prisma.customer.update({ where: { id }, data: { ...data, updatedBy: req.user.id } });
   return ApiResponse.success(res, 200, "Customer updated successfully.", updated);
 });
 
@@ -152,7 +153,7 @@ export const updateCustomerStatus = asyncHandler(async (req, res) => {
   const { id } = req.params;
   const c = await prisma.customer.findUnique({ where: { id } });
   if (!c || c.isDeleted) throw new ApiError(404, "Customer not found.");
-  const updated = await prisma.customer.update({ where: { id }, data: { status: req.body.status } });
+  const updated = await prisma.customer.update({ where: { id }, data: { updatedBy: req.user.id, status: req.body.status } });
   return ApiResponse.success(res, 200, "Customer status updated successfully.", updated);
 });
 
@@ -160,14 +161,14 @@ export const updateCustomerStatus = asyncHandler(async (req, res) => {
 export const softDeleteCustomer = asyncHandler(async (req, res) => {
   const c = await prisma.customer.findUnique({ where: { id: req.params.id } });
   if (!c || c.isDeleted) throw new ApiError(404, "Customer not found.");
-  const updated = await prisma.customer.update({ where: { id: req.params.id }, data: { isDeleted: true, deletedAt: new Date() } });
+  const updated = await prisma.customer.update({ where: { id: req.params.id }, data: { updatedBy: req.user.id, isDeleted: true, deletedAt: new Date() } });
   return ApiResponse.success(res, 200, "Customer deleted (soft).", updated);
 });
 
 export const restoreCustomer = asyncHandler(async (req, res) => {
   const c = await prisma.customer.findUnique({ where: { id: req.params.id } });
   if (!c || !c.isDeleted) throw new ApiError(404, "Deleted customer not found.");
-  const updated = await prisma.customer.update({ where: { id: req.params.id }, data: { isDeleted: false, deletedAt: null } });
+  const updated = await prisma.customer.update({ where: { id: req.params.id }, data: { updatedBy: req.user.id, isDeleted: false, deletedAt: null } });
   return ApiResponse.success(res, 200, "Customer restored successfully.", updated);
 });
 
@@ -201,7 +202,7 @@ export const quickCreateCustomer = asyncHandler(async (req, res) => {
   }
 
   const customer = await prisma.customer.create({
-    data: {
+    data: { createdBy: req.user.id, updatedBy: req.user.id,
       partyCode:       await nextPartyCode(),
       partyName:       name,
       contactPerson:   contactPerson?.trim() || null,

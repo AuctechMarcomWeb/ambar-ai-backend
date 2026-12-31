@@ -5,6 +5,7 @@
  * Uses User table — no separate table needed.
  */
 import prisma from "../config/db.js";
+import { withAuthors, withAuthor } from "../utils/authors.js";
 import { ApiError } from "../utils/ApiError.js";
 import { ApiResponse } from "../utils/ApiResponse.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
@@ -17,7 +18,7 @@ const DRIVER_ROLE = "DRIVER_TRANSPORTER";
 const DRIVER_SELECT = {
   id: true, userId: true, name: true, phone: true, email: true, gender: true,
   roles: true, status: true, lastLoginAt: true, mustChangePassword: true,
-  createdAt: true, updatedAt: true,
+  createdAt: true, updatedAt: true, createdBy: true, updatedBy: true,
   // Driver-specific fields
   drivingLicenceNumber: true, licenceExpiryDate: true,
   identificationDetails: true, transporter: true,
@@ -52,7 +53,7 @@ export const createDriver = asyncHandler(async (req, res) => {
   const hashedPass    = await hashPassword(plainPassword);
 
   const driver = await prisma.user.create({
-    data: {
+    data: { createdBy: req.user.id, updatedBy: req.user.id,
       userId,
       name:                  name.trim(),
       phone:                 phone.trim(),
@@ -113,7 +114,7 @@ export const getAllDrivers = asyncHandler(async (req, res) => {
     }),
   ]);
 
-  return ApiResponse.success(res, 200, "Drivers fetched successfully.", drivers, {
+  return ApiResponse.success(res, 200, "Drivers fetched successfully.", await withAuthors(drivers), {
     pagination: buildPaginationMeta({ isPagination, totalRecords: total, page, limit }),
   });
 });
@@ -125,7 +126,7 @@ export const getDriverById = asyncHandler(async (req, res) => {
     select: DRIVER_SELECT,
   });
   if (!driver) throw new ApiError(404, "Driver not found.");
-  return ApiResponse.success(res, 200, "Driver fetched successfully.", driver);
+  return ApiResponse.success(res, 200, "Driver fetched successfully.", await withAuthor(driver));
 });
 
 export const getDriverByDriverId = asyncHandler(async (req, res) => {
@@ -134,7 +135,7 @@ export const getDriverByDriverId = asyncHandler(async (req, res) => {
     select: DRIVER_SELECT,
   });
   if (!driver) throw new ApiError(404, "Driver not found.");
-  return ApiResponse.success(res, 200, "Driver fetched successfully.", driver);
+  return ApiResponse.success(res, 200, "Driver fetched successfully.", await withAuthor(driver));
 });
 
 /* ── Update Driver ────────────────────────── */
@@ -188,7 +189,7 @@ export const updateDriver = asyncHandler(async (req, res) => {
 
   const updated = await prisma.user.update({
     where: { id },
-    data,
+    data: { ...data, updatedBy: req.user.id },
     select: DRIVER_SELECT,
   });
 
@@ -208,7 +209,7 @@ export const updateDriverStatus = asyncHandler(async (req, res) => {
 
   const updated = await prisma.user.update({
     where: { id },
-    data: {
+    data: { updatedBy: req.user.id,
       status,
       // Invalidate tokens on deactivation
       ...(status === "INACTIVE" ? { passwordChangedAt: new Date() } : {}),
@@ -232,7 +233,7 @@ export const deleteDriver = asyncHandler(async (req, res) => {
   // Soft delete — set status INACTIVE + passwordChangedAt (token invalidation)
   await prisma.user.update({
     where: { id },
-    data: {
+    data: { updatedBy: req.user.id,
       status: "INACTIVE",
       passwordChangedAt: new Date(),
     },

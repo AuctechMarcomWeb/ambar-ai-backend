@@ -18,6 +18,8 @@ model User {
   resetTokenExpiry            DateTime?
   createdAt                   DateTime     @default(now())
   updatedAt                   DateTime     @updatedAt
+  createdBy                   String? // user who added it (Fleet Controller tracking)
+  updatedBy                   String? // user who last changed it
   drivingLicenceNumber        String?
   licenceExpiryDate           DateTime?
   identificationDetails       String?
@@ -44,6 +46,7 @@ model User {
   @@index([status])
   @@index([roles])
   @@index([createdAt])
+  @@index([createdBy])
   @@index([departmentId])
   @@index([designationId])
   @@index([drivingLicenceNumber])
