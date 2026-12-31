@@ -4,6 +4,7 @@
  */
 
 import prisma from "../config/db.js";
+import { withAuthors, withAuthor } from "../utils/authors.js";
 import { ApiError } from "../utils/ApiError.js";
 import { ApiResponse } from "../utils/ApiResponse.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
@@ -166,7 +167,7 @@ export const getAllUsers = asyncHandler(async (req, res) => {
     facility:        facMap[user.facilityId]          || null,
   }));
 
-  return ApiResponse.success(res, 200, "Users fetched successfully.", populated, {
+  return ApiResponse.success(res, 200, "Users fetched successfully.", await withAuthors(populated), {
     pagination: buildPaginationMeta({ isPagination, totalRecords: total, page, limit }),
   });
 });
@@ -213,7 +214,7 @@ export const getUserById = asyncHandler(async (req, res) => {
     omit: SAFE_FIELDS,
   });
   if (!user) throw new ApiError(404, "User not found.");
-  return ApiResponse.success(res, 200, "User fetched successfully.", user);
+  return ApiResponse.success(res, 200, "User fetched successfully.", await withAuthor(user));
 });
 
 export const getUserByUserId = asyncHandler(async (req, res) => {
@@ -222,7 +223,7 @@ export const getUserByUserId = asyncHandler(async (req, res) => {
     omit: SAFE_FIELDS,
   });
   if (!user) throw new ApiError(404, "User not found.");
-  return ApiResponse.success(res, 200, "User fetched successfully.", user);
+  return ApiResponse.success(res, 200, "User fetched successfully.", await withAuthor(user));
 });
 
 /* ────────────────────────────────────────────────
