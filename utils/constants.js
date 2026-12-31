@@ -12,6 +12,7 @@ export const ROLES = {
   LOADING: "LOADING",
   EMPLOYEE: "EMPLOYEE",
   DRIVER_TRANSPORTER: "DRIVER_TRANSPORTER",
+  FLEET_CONTROLLER: "FLEET_CONTROLLER",
 };
 
 export const ROLE_LABELS = {
@@ -24,6 +25,7 @@ export const ROLE_LABELS = {
   LOADING: "Loading",
   EMPLOYEE: "Employee",
   DRIVER_TRANSPORTER: "Driver/Transporter",
+  FLEET_CONTROLLER: "Fleet Controller",
 };
 
 export const ALL_ROLES = Object.values(ROLES);

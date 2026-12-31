@@ -16,6 +16,7 @@ enum Role {
   DRIVER_TRANSPORTER
   ACCOUNT
   DIRECTOR
+  FLEET_CONTROLLER
 }
 
 enum UserStatus {
