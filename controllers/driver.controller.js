@@ -10,6 +10,7 @@ import { ApiResponse } from "../utils/ApiResponse.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { parsePagination, buildPaginationMeta } from "../utils/pagination.js";
 import { generateUserId } from "../utils/generateUserId.js";
+import { assertDriverFree } from "../utils/driverBusy.js";
 import { generateInitialPassword, hashPassword } from "../utils/generatePassword.js";
 
 const DRIVER_ROLE = "DRIVER_TRANSPORTER";
@@ -142,7 +143,7 @@ export const updateDriver = asyncHandler(async (req, res) => {
 
   const existing = await prisma.user.findFirst({
     where: { id, roles: { has: DRIVER_ROLE } },
-    select: { id: true, phone: true, email: true },
+    select: { id: true, name: true, phone: true, email: true, assignedVehicle: true },
   });
   if (!existing) throw new ApiError(404, "Driver not found.");
 
@@ -178,6 +179,11 @@ export const updateDriver = asyncHandler(async (req, res) => {
   if (identificationDetails !== undefined) data.identificationDetails = identificationDetails || null;
   if (transporter           !== undefined) data.transporter           = transporter || null;
   if (assignedVehicle       !== undefined) data.assignedVehicle       = assignedVehicle || null;
+  // Changing the vehicle of a driver who is on a trip is not allowed
+  const norm = (v) => String(v || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (data.assignedVehicle && norm(data.assignedVehicle) !== norm(existing.assignedVehicle)) {
+    await assertDriverFree({ driverId: id, name: existing.name, forRegNo: data.assignedVehicle });
+  }
   if (driverDocuments       !== undefined) data.driverDocuments       = driverDocuments || null;
 
   const updated = await prisma.user.update({

@@ -9,6 +9,7 @@ model Transporter {
   panNumber       String?
   address         String?
   serviceArea     String?
+  transporterType String?           // Own | Rental | Private
   bankName        String?
   accountNumber   String?
   ifscCode        String?
@@ -22,6 +23,7 @@ model Transporter {
   @@index([transporterName])
   @@index([mobileNumber])
   @@index([serviceArea])
+  @@index([transporterType])
   @@index([status])
   @@index([isDeleted])
   @@index([createdAt])

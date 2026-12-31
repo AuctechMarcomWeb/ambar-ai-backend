@@ -81,22 +81,36 @@ export const getAllCustomers = asyncHandler(async (req, res) => {
     }),
   ]);
 
-  return ApiResponse.success(res, 200, "Customers fetched successfully.", customers, {
+  return ApiResponse.success(res, 200, "Customers fetched successfully.", await withPrivateVehicles(customers), {
     pagination: buildPaginationMeta({ isPagination, totalRecords: total, page, limit }),
   });
 });
+
+/* ── Private vehicles of each customer (Vehicle.customerId) ── */
+const withPrivateVehicles = async (list) => {
+  const ids = list.map((c) => c.id);
+  if (!ids.length) return list;
+  const vehicles = await prisma.vehicle.findMany({
+    where: { customerId: { in: ids }, isDeleted: false, ownershipType: { equals: "Private", mode: "insensitive" } },
+    select: { id: true, vehicleId: true, registrationNumber: true, vehicleType: true, customerId: true },
+    orderBy: { registrationNumber: "asc" },
+  });
+  const byCustomer = {};
+  for (const { customerId, ...v } of vehicles) (byCustomer[customerId] ||= []).push(v);
+  return list.map((c) => ({ ...c, privateVehicles: byCustomer[c.id] || [] }));
+};
 
 /* ── Get By ID / PartyCode ────────────────── */
 export const getCustomerById = asyncHandler(async (req, res) => {
   const c = await prisma.customer.findUnique({ where: { id: req.params.id } });
   if (!c || c.isDeleted) throw new ApiError(404, "Customer not found.");
-  return ApiResponse.success(res, 200, "Customer fetched successfully.", c);
+  return ApiResponse.success(res, 200, "Customer fetched successfully.", (await withPrivateVehicles([c]))[0]);
 });
 
 export const getCustomerByPartyCode = asyncHandler(async (req, res) => {
   const c = await prisma.customer.findUnique({ where: { partyCode: req.params.partyCode.toUpperCase() } });
   if (!c || c.isDeleted) throw new ApiError(404, "Customer not found.");
-  return ApiResponse.success(res, 200, "Customer fetched successfully.", c);
+  return ApiResponse.success(res, 200, "Customer fetched successfully.", (await withPrivateVehicles([c]))[0]);
 });
 
 /* ── Update ───────────────────────────────── */
@@ -162,4 +176,43 @@ export const permanentDeleteCustomer = asyncHandler(async (req, res) => {
   if (!c) throw new ApiError(404, "Customer not found.");
   await prisma.customer.delete({ where: { id: req.params.id } });
   return ApiResponse.success(res, 200, "Customer permanently deleted.", null);
+});
+
+/* ── Quick create (Dispatch Manager) ─────────
+ * Customer not in the list while choosing it for a trip → add it here.
+ * Same rules as the admin master (unique party name, case-insensitive).
+ * Shows in the admin Customer master like any other customer.
+ */
+export const quickCreateCustomer = asyncHandler(async (req, res) => {
+  const { partyName, mobileNumber, contactPerson, travelTime, distance, city, shippingAddress } = req.body;
+  const name = partyName.trim();
+
+  const conflict = await prisma.customer.findFirst({
+    where: { partyName: { equals: name, mode: "insensitive" } },
+    select: { id: true, isDeleted: true },
+  });
+  if (conflict) {
+    throw new ApiError(
+      409,
+      conflict.isDeleted
+        ? "A deleted customer has this name. Ask admin to restore it."
+        : `Customer "${name}" already exists. Select it from the list.`,
+    );
+  }
+
+  const customer = await prisma.customer.create({
+    data: {
+      partyCode:       await nextPartyCode(),
+      partyName:       name,
+      contactPerson:   contactPerson?.trim() || null,
+      mobileNumber:    mobileNumber.trim(),
+      travelTime:      travelTime === undefined || travelTime === null ? null : String(travelTime),
+      distance:        distance?.trim() || null,
+      city:            city?.trim() || null,
+      shippingAddress: shippingAddress?.trim() || null,
+      status:          "ACTIVE",
+    },
+  });
+
+  return ApiResponse.success(res, 201, "Customer added.", customer);
 });

@@ -3,18 +3,25 @@
  * transporterCode auto: "TRP-0001", "TRP-0002"...
  */
 import prisma from "../config/db.js";
+import { Prisma } from "../generated/prisma/index.js";
 import { ApiError } from "../utils/ApiError.js";
 import { ApiResponse } from "../utils/ApiResponse.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { parsePagination, buildPaginationMeta } from "../utils/pagination.js";
 import { nextTransporterCode } from "../utils/generateTransporterCode.js";
 
-const ALLOWED_SORT = ["createdAt", "updatedAt", "transporterName", "transporterCode", "serviceArea", "status"];
+// transporterType column exists only after its migration + prisma generate;
+// until then the field is ignored so the running backend never breaks.
+const HAS_TYPE = Boolean(Prisma.TransporterScalarFieldEnum?.transporterType);
+const typeData = (v) => (HAS_TYPE && v !== undefined ? { transporterType: v || null } : {});
+
+const ALLOWED_SORT = ["createdAt", "updatedAt", "transporterName", "transporterCode", "serviceArea", "status",
+  ...(HAS_TYPE ? ["transporterType"] : [])];
 
 /* ── Create ───────────────────────────────── */
 export const createTransporter = asyncHandler(async (req, res) => {
   const { transporterName, contactPerson, mobileNumber, email, gstNumber, panNumber,
-    address, serviceArea, bankName, accountNumber, ifscCode, branchName, status } = req.body;
+    address, serviceArea, transporterType, bankName, accountNumber, ifscCode, branchName, status } = req.body;
 
   const conflict = await prisma.transporter.findUnique({ where: { transporterName: transporterName.trim() }, select: { id: true } });
   if (conflict) throw new ApiError(409, "Transporter name already exists.");
@@ -30,6 +37,7 @@ export const createTransporter = asyncHandler(async (req, res) => {
       panNumber:        panNumber?.toUpperCase().trim() || null,
       address:          address || null,
       serviceArea:      serviceArea || null,
+      ...typeData(transporterType),
       bankName:         bankName || null,
       accountNumber:    accountNumber || null,
       ifscCode:         ifscCode?.toUpperCase().trim() || null,
@@ -43,7 +51,7 @@ export const createTransporter = asyncHandler(async (req, res) => {
 
 /* ── Get All ──────────────────────────────── */
 export const getAllTransporters = asyncHandler(async (req, res) => {
-  const { search, serviceArea, status, includeDeleted, startDate, endDate, sortBy = "createdAt", sortOrder = "desc" } = req.query;
+  const { search, serviceArea, transporterType, status, includeDeleted, startDate, endDate, sortBy = "createdAt", sortOrder = "desc" } = req.query;
   const { page, limit, skip, isPagination } = parsePagination(req.query);
   const safeSortBy = ALLOWED_SORT.includes(sortBy) ? sortBy : "createdAt";
   const where = {};
@@ -62,6 +70,7 @@ export const getAllTransporters = asyncHandler(async (req, res) => {
   }
   if (serviceArea) where.serviceArea = { contains: serviceArea.trim(), mode: "insensitive" };
   if (status)      where.status      = status;
+  if (HAS_TYPE && transporterType) where.transporterType = { equals: transporterType.trim(), mode: "insensitive" };
   if (startDate || endDate) {
     where.createdAt = {
       ...(startDate && { gte: new Date(startDate) }),
@@ -99,9 +108,9 @@ export const updateTransporter = asyncHandler(async (req, res) => {
   if (!existing || existing.isDeleted) throw new ApiError(404, "Transporter not found.");
 
   const { transporterName, contactPerson, mobileNumber, email, gstNumber, panNumber,
-    address, serviceArea, bankName, accountNumber, ifscCode, branchName } = req.body;
+    address, serviceArea, transporterType, bankName, accountNumber, ifscCode, branchName } = req.body;
 
-  const data = {};
+  const data = { ...typeData(transporterType) };
   if (transporterName !== undefined) {
     const name = transporterName.trim();
     const conflict = await prisma.transporter.findUnique({ where: { transporterName: name } });

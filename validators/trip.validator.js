@@ -22,13 +22,12 @@ export const gateInSchema = z.object({
   (d) => {
     // For INLOADING, vendorId is required
     if (d.movementCategory === "INLOADING") return !!d.vendorId;
-    // For OUTLOADING, customerId is required
-    if (d.movementCategory === "OUTLOADING") return !!d.customerId;
+    // OUTLOADING: the customer is chosen later by the Dispatch Manager
     return true;
   },
   {
-    message: "vendorId required for INLOADING, customerId required for OUTLOADING",
-    path: ["customerId"],
+    message: "vendorId (supplier) required for INLOADING",
+    path: ["vendorId"],
   }
 );
 
@@ -46,13 +45,12 @@ export const gateEntrySchema = z.object({
   (d) => {
     // For INLOADING, vendorId is required
     if (d.movementCategory === "INLOADING") return !!d.vendorId;
-    // For OUTLOADING, customerId is required
-    if (d.movementCategory === "OUTLOADING") return !!d.customerId;
+    // OUTLOADING: the customer is chosen later by the Dispatch Manager
     return true;
   },
   {
-    message: "vendorId required for INLOADING, customerId required for OUTLOADING",
-    path: ["customerId"],
+    message: "vendorId (supplier) required for INLOADING",
+    path: ["vendorId"],
   }
 );
 
@@ -60,32 +58,37 @@ export const gateEntrySchema = z.object({
 export const acknowledgeDelaySchema = z.object({
   tripId:      z.string().uuid(),
   delayReason: z.string().trim().min(5, "Please provide a reason for delay"),
+  // Dispatch Manager: by when loading will be done (date + time)
+  expectedBy:  z.coerce.date({ invalid_type_error: "Invalid date / time" }).optional().nullable(),
 });
 
 // 4. Transport Manager: Assign to Dispatch
 export const assignToDispatchSchema = z.object({
   tripId:            z.string().uuid(),
-  customerId:        z.string().uuid().optional(),           // already set at gate-in
-  deliveryLocation:  z.string().trim().min(2, "Delivery location required"),
+  customerId:        z.string().uuid().optional(),           // Dispatch Manager chooses it now
+  deliveryLocation:  z.string().trim().max(500).optional().nullable(),
   dispatchManagerId: z.string().uuid("Dispatch manager required"),
-  materialDescription: z.string().trim().min(1, "Material description required"),
-  quantity:          z.number().min(0.01, "Quantity required"),
-  unit:              z.string().trim().min(1, "Unit required"),
+  // Material is no longer asked from the Transport Manager (kept optional for old clients)
+  materialDescription: z.string().trim().max(500).optional().nullable(),
+  quantity:          z.number().min(0).optional().nullable(),
+  unit:              z.string().trim().max(50).optional().nullable(),
   assignRemark:      z.string().trim().max(500).optional().nullable(),
 });
 
-// 4b. Dispatch Manager: Edit TM details (customer & location are locked)
+// 4b. Dispatch Manager: choose / change the customer (outward) + material details
+//   Private vehicle: changing an already chosen customer needs a remark (why).
 export const updateDispatchDetailsSchema = z
   .object({
     tripId:              z.string().uuid(),
+    customerId:          z.string().uuid("Select a customer").optional(),
     materialDescription: z.string().trim().min(1, "Material description required").optional(),
     quantity:            z.number().min(0.01, "Quantity required").optional(),
     unit:                z.string().trim().min(1, "Unit required").optional(),
     remark:              z.string().trim().max(500).optional().nullable(),
   })
-  .strict() // customerId / deliveryLocation bheja to reject
+  .strict()
   .refine(
-    (d) => d.materialDescription !== undefined || d.quantity !== undefined || d.unit !== undefined,
+    (d) => d.customerId !== undefined || d.materialDescription !== undefined || d.quantity !== undefined || d.unit !== undefined,
     { message: "Nothing to update." },
   );
 
@@ -94,28 +97,53 @@ export const startLoadingSchema = z.object({
   tripId: z.string().uuid(),
 });
 
+// 4b. Dispatch Manager: undo a Start Loading tapped by mistake (reason required)
+export const revertStartLoadingSchema = z.object({
+  tripId: z.string().uuid(),
+  reason: z.string().trim().min(5, "Enter a reason (min 5 characters)").max(500),
+});
+
 // 5. Dispatch Manager: Loading Complete
 export const loadingCompleteSchema = z.object({
   tripId:         z.string().uuid(),
-  actualMaterial: z.string().trim().min(1, "Material description required"),
-  actualQuantity: z.number().min(0.01, "Quantity required"),
-  unit:           z.string().trim().min(1, "Unit required"),
-  loadingPhoto:   z.string().url().optional().nullable(), // optional
+  // Material section removed from the app: loading photo(s) are the proof now
+  actualMaterial: z.string().trim().max(500).optional().nullable(),
+  actualQuantity: z.number().min(0).optional().nullable(),
+  unit:           z.string().trim().max(50).optional().nullable(),
+  loadingPhoto:   z.string().url("Loading photo required").optional().nullable(),
+  // 1–5 loading photos (new app); `loadingPhoto` alone is still accepted from older apps
+  loadingPhotos:  z.array(z.string().url("Invalid photo")).max(5, "Up to 5 loading photos").optional(),
   loadingRemark:  z.string().trim().max(500).optional().nullable(),
 });
 
 // 6. Account: Generate Bill
-export const generateBillSchema = z.object({
-  tripId:     z.string().uuid(),
-  billNumber: z.string().trim().min(1, "Bill number required"),
-  billPhoto:  z.string().url("Bill photo / invoice required"),
-  billRemark: z.string().trim().max(500).optional().nullable(),
-});
+// One trip can carry several invoices. Invoice photo is no longer needed.
+const INVOICE_NO = z.string().trim().min(1, "Invoice number required").max(60, "Invoice number too long");
+export const generateBillSchema = z
+  .object({
+    tripId:      z.string().uuid(),
+    billNumbers: z.array(INVOICE_NO).max(20, "Up to 20 invoices").optional(),
+    billNumber:  INVOICE_NO.optional(), // older apps (single invoice)
+    billPhoto:   z.string().url().optional().nullable(),
+    billRemark:  z.string().trim().max(500).optional().nullable(),
+  })
+  .refine((b) => (b.billNumbers && b.billNumbers.length) || b.billNumber, {
+    message: "Enter at least one invoice number",
+    path: ["billNumbers"],
+  });
 
 // 7. Gate Man: Gate Out
 export const gateOutSchema = z.object({
   tripId: z.string().uuid(),
   note:   z.string().trim().max(500).optional().nullable(),
+  // Outward: every invoice number from the driver's papers (checked on the server)
+  invoiceNumbers: z.array(z.string().trim().max(60)).max(20).optional(),
+});
+
+// 7a. Gate Man: check one typed invoice number (the real ones are never sent to the gate)
+export const verifyInvoiceSchema = z.object({
+  tripId:        z.string().uuid(),
+  invoiceNumber: z.string().trim().min(1, "Invoice number required").max(60),
 });
 
 // 7b. Edit / cancel your own step while the next role has not acted (trip corrections)
@@ -143,8 +171,10 @@ export const editTripStepSchema = z
     actualMaterial: z.string().trim().min(1, "Material description required").optional(),
     actualQuantity: z.number().min(0.01, "Quantity required").optional(),
     loadingPhoto:   z.string().url().optional().nullable(),
+    loadingPhotos:  z.array(z.string().url()).min(1, "At least one loading photo").max(5, "Up to 5 loading photos").optional(),
     loadingRemark:  z.string().trim().max(500).optional().nullable(),
     // BILL
+    billNumbers: z.array(z.string().trim().min(1).max(60)).min(1, "At least one invoice number").max(20).optional(),
     billNumber: z.string().trim().min(1, "Bill number required").optional(),
     billPhoto:  z.string().url().optional(),
     billRemark: z.string().trim().max(500).optional().nullable(),
@@ -195,4 +225,6 @@ export const getTripQuerySchema = z.object({
   dateField:        z.enum(["createdAt", "arrivedAtFactoryAt", "gateInAt", "assignedAt", "loadingAt", "billGeneratedAt", "gateOutAt", "tripCompleteAt"]).optional(),
   sortBy:           z.string().optional(),
   sortOrder:        z.enum(["asc", "desc"]).optional(),
+  // Trip no. / vehicle no. / invoice no. (invoice not for Gate users)
+  search:           z.string().trim().max(60).optional(),
 });

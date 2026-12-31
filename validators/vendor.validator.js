@@ -54,3 +54,14 @@ export const getVendorsQuerySchema = z.object({
   sortBy:         z.string().optional(),
   sortOrder:      z.enum(["asc", "desc"]).optional(),
 });
+
+// Gate adds a missing supplier at inward gate-in (same list as the admin master)
+export const VENDOR_TYPES = ["Machine Repair", "Maintenance Service", "Spare Parts Supplier", "Civil Contractor",
+  "Electrical Service", "IT Service", "Housekeeping", "Logistics", "Other"];
+export const quickCreateVendorSchema = z.object({
+  vendorName:    z.string().trim().min(2, "Supplier name is required").max(200),
+  mobileNumber:  z.string().trim().regex(/^\+?\d{10,15}$/, "Enter a valid mobile number"),
+  vendorType:    z.enum(VENDOR_TYPES).optional().default("Other"),
+  contactPerson: z.string().trim().max(100).optional().nullable(),
+  address:       z.string().trim().max(500).optional().nullable(),
+});

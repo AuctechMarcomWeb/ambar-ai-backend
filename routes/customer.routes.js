@@ -3,13 +3,15 @@ import * as customerController from "../controllers/customer.controller.js";
 import { authenticate } from "../middleware/auth.middleware.js";
 import { authorizeRoles } from "../middleware/role.middleware.js";
 import { validate } from "../middleware/validate.middleware.js";
-import { createCustomerSchema, updateCustomerSchema, updateStatusSchema, getCustomersQuerySchema } from "../validators/customer.validator.js";
+import { createCustomerSchema, updateCustomerSchema, updateStatusSchema, getCustomersQuerySchema, quickCreateCustomerSchema } from "../validators/customer.validator.js";
 
 const router = Router();
 router.use(authenticate);
 const adminAccess = authorizeRoles("SUPERADMIN", "ADMIN");
 
 router.post("/",                          adminAccess, validate(createCustomerSchema),         customerController.createCustomer);
+// Dispatch Manager / Gate: add a missing customer while choosing it for a trip
+router.post("/quick",                     authorizeRoles("DISPATCH", "GATE", "SUPERADMIN", "ADMIN"), validate(quickCreateCustomerSchema), customerController.quickCreateCustomer);
 router.get("/",                            validate(getCustomersQuerySchema, "query"), customerController.getAllCustomers);
 router.get("/by-party-code/:partyCode",   adminAccess, customerController.getCustomerByPartyCode);
 router.get("/:id",                        adminAccess, customerController.getCustomerById);

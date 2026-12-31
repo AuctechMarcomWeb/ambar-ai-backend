@@ -19,6 +19,9 @@ export const createVehicleSchema = z.object({
   vehiclePhoto:       z.string().trim().max(500).optional().nullable(),
   ownershipType:      z.string().trim().min(1).max(50),
   ownerTransporter:   z.string().trim().max(200).optional().nullable(),
+  // Private vehicle: customer (outward) / supplier (inward), pre-selected at gate entry
+  customerId:         z.string().uuid("Invalid customer").optional().nullable(),
+  vendorId:           z.string().uuid("Invalid supplier").optional().nullable(),
   assignedDriver:     z.string().trim().max(200).optional().nullable(),
   departmentId:       z.string().uuid().optional().nullable(),
   facilityId:         z.string().uuid().optional().nullable(),
@@ -59,6 +62,9 @@ export const updateVehicleSchema = z.object({
   vehiclePhoto:       z.string().trim().max(500).optional().nullable(),
   ownershipType:      z.string().trim().min(1).max(50).optional(),
   ownerTransporter:   z.string().trim().max(200).optional().nullable(),
+  // Private vehicle: customer (outward) / supplier (inward), pre-selected at gate entry
+  customerId:         z.string().uuid("Invalid customer").optional().nullable(),
+  vendorId:           z.string().uuid("Invalid supplier").optional().nullable(),
   assignedDriver:     z.string().trim().max(200).optional().nullable(),
   departmentId:       z.string().uuid().optional().nullable(),
   facilityId:         z.string().uuid().optional().nullable(),

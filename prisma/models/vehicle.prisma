@@ -16,6 +16,8 @@ model Vehicle {
   ownershipType       String
   ownerTransporter    String?
   assignedDriver      String?
+  customerId          String? // Private vehicle: its customer, pre-selected at gate entry
+  vendorId            String? // Private vehicle: its supplier, pre-selected at gate entry (inward)
   departmentId        String?
   facilityId          String?
   currentAvailability VehicleAvailability      @default(AVAILABLE)
@@ -48,6 +50,8 @@ model Vehicle {
   @@index([registrationNumber])
   @@index([vehicleType])
   @@index([ownershipType])
+  @@index([customerId])
+  @@index([vendorId])
   @@index([operationalStatus])
   @@index([currentAvailability])
   @@index([isDeleted])

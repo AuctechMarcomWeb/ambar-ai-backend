@@ -22,10 +22,12 @@ import {
   acknowledgeDelaySchema,
   assignToDispatchSchema,
   startLoadingSchema,
+  revertStartLoadingSchema,
   loadingCompleteSchema,
   updateDispatchDetailsSchema,
   generateBillSchema,
   gateOutSchema,
+  verifyInvoiceSchema,
   driverStatusSchema,
   addExpenseSchema,
   getTripQuerySchema,
@@ -83,6 +85,9 @@ router.post(
   tripController.gateOut,
 );
 
+// Gate checks a typed invoice number (answer: matches or not – numbers never sent to the gate)
+router.post("/verify-invoice", gateAccess, validate(verifyInvoiceSchema), tripController.verifyInvoice);
+
 router.post(
   "/force-end-trip",
   authorizeRoles("GATE", "SUPERADMIN", "ADMIN"),
@@ -110,6 +115,14 @@ router.post(
   authorizeRoles("DISPATCH", "SUPERADMIN", "ADMIN"),
   validate(startLoadingSchema),
   tripController.startLoading,
+);
+
+// Start Loading tapped by mistake → back to waiting (reason required)
+router.post(
+  "/revert-start-loading",
+  authorizeRoles("DISPATCH", "SUPERADMIN", "ADMIN"),
+  validate(revertStartLoadingSchema),
+  tripController.revertStartLoading,
 );
 
 router.post(

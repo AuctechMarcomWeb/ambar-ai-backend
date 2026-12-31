@@ -174,14 +174,33 @@ export const getAllUsers = asyncHandler(async (req, res) => {
 /* ────────────────────────────────────────────────
  * 2b. Dispatch Managers list (for the Transport Manager assign flow)
  * ──────────────────────────────────────────────── */
+// ?companyId=… → only managers whose facility (Location) belongs to that company.
+// Managers with no facility set are listed too (so nobody is hidden by missing data),
+// flagged sameCompany:false; the company's own managers come first.
 export const getDispatchManagers = asyncHandler(async (req, res) => {
+  const companyId = typeof req.query.companyId === "string" ? req.query.companyId.trim() : "";
   const users = await prisma.user.findMany({
-    where: { roles: { has: "DISPATCH" }, status: "ACTIVE" },
-    select: { id: true, userId: true, name: true, email: true, phone: true, roles: true },
+    where: {
+      roles: { has: "DISPATCH" },
+      status: "ACTIVE",
+      ...(companyId ? { OR: [{ Location: { companyId } }, { facilityId: null }] } : {}),
+    },
+    select: {
+      id: true, userId: true, name: true, email: true, phone: true, roles: true,
+      Location: { select: { locationName: true, companyId: true } },
+    },
     orderBy: { name: "asc" },
   });
 
-  return ApiResponse.success(res, 200, "Dispatch managers fetched successfully.", users);
+  const data = users
+    .map(({ Location, ...u }) => ({
+      ...u,
+      facilityName: Location?.locationName || null,
+      sameCompany: companyId ? Location?.companyId === companyId : null,
+    }))
+    .sort((a, b) => (b.sameCompany === true) - (a.sameCompany === true));
+
+  return ApiResponse.success(res, 200, "Dispatch managers fetched successfully.", data);
 });
 
 /* ────────────────────────────────────────────────

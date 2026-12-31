@@ -158,3 +158,39 @@ export const permanentDeleteVendor = asyncHandler(async (req, res) => {
   await prisma.vendor.delete({ where: { id: req.params.id } });
   return ApiResponse.success(res, 200, "Vendor permanently deleted.", null);
 });
+
+/* ── Quick create (Gate) ─────────────────────
+ * Supplier not in the list at inward gate-in → add it here.
+ * Unique name (case-insensitive). Shows in the admin Vendor master.
+ */
+export const quickCreateVendor = asyncHandler(async (req, res) => {
+  const { vendorName, mobileNumber, vendorType, contactPerson, address } = req.body;
+  const name = vendorName.trim();
+
+  const conflict = await prisma.vendor.findFirst({
+    where: { vendorName: { equals: name, mode: "insensitive" } },
+    select: { id: true, isDeleted: true },
+  });
+  if (conflict) {
+    throw new ApiError(
+      409,
+      conflict.isDeleted
+        ? "A deleted supplier has this name. Ask admin to restore it."
+        : `Supplier "${name}" already exists. Select it from the list.`,
+    );
+  }
+
+  const vendor = await prisma.vendor.create({
+    data: {
+      vendorCode:    await nextVendorCode(),
+      vendorName:    name,
+      vendorType:    vendorType || "Other",
+      contactPerson: contactPerson?.trim() || null,
+      mobileNumber:  mobileNumber.trim(),
+      address:       address?.trim() || null,
+      status:        "ACTIVE",
+    },
+  });
+
+  return ApiResponse.success(res, 201, "Supplier added.", vendor);
+});

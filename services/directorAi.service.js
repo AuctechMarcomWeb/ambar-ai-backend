@@ -110,8 +110,8 @@ const OPEN_SINCE = {
   GATE_OUT_COMPLETE: "gateOutAt",
   IN_TRANSIT: "inTransitAt",
   ARRIVED_AT_CUSTOMER: "arrivedAtCustomerAt",
-  UNLOADING_COMPLETE: "arrivedAtCustomerAt",
-  RETURN_TO_FACTORY: "arrivedAtCustomerAt",
+  UNLOADING_COMPLETE: "unloadingAt",
+  RETURN_TO_FACTORY: "returnToFactoryAt",
 };
 const SLA_KEY_BY_STATUS = {
   ARRIVED_AT_FACTORY: "gate",
@@ -121,6 +121,7 @@ const SLA_KEY_BY_STATUS = {
   BILL_GENERATED: "exit",
 };
 const CLOSED = ["TRIP_COMPLETE", "CANCELLED"];
+const RETURNING = ["UNLOADING_COMPLETE", "RETURN_TO_FACTORY"];
 
 /* ── snapshot ──────────────────────────────────────────────── */
 let snap = null;
@@ -133,7 +134,7 @@ async function buildSnapshot() {
   const todayKey = istDay(now);
   const weekFrom = now.getTime() - 7 * DAY;
 
-  const [trips, expenses, vehicles, sla] = await Promise.all([
+  const [trips, expenses, vehicles, sla, visits] = await Promise.all([
     prisma.trip.findMany({
       where: { OR: [{ createdAt: { gte: from } }, { status: { notIn: CLOSED } }] },
       select: TRIP_SELECT,
@@ -142,7 +143,7 @@ async function buildSnapshot() {
     }),
     prisma.tripExpense.findMany({
       where: { expenseDate: { gte: from } },
-      select: { amount: true, categoryName: true, description: true, expenseDate: true, tripId: true, addedBy: true },
+      select: { amount: true, categoryName: true, description: true, expenseDate: true, tripId: true, addedBy: true, createdAt: true },
       orderBy: { expenseDate: "desc" },
     }),
     prisma.vehicle.findMany({
@@ -153,6 +154,14 @@ async function buildSnapshot() {
       },
     }),
     getSlaTimes(),
+    // Visitor / other vehicles at the gate (not company trips)
+    prisma.gateVisit.findMany({
+      where: { OR: [{ entryAt: { gte: from } }, { status: "INSIDE" }] },
+      select: { visitNumber: true, vehicleRegNo: true, vehicleType: true, driverName: true, businessName: true,
+                purpose: true, entryAt: true, exitAt: true, status: true },
+      orderBy: { entryAt: "desc" },
+      take: 300,
+    }).catch(() => []),
   ]);
 
   const names = await lookups({
@@ -178,8 +187,11 @@ async function buildSnapshot() {
     const limit = slaMin[SLA_KEY_BY_STATUS[t.status]];
     const late = limit && age > limit ? ` LATE by ${dur(age - limit)} (limit ${dur(limit)})` : limit ? ` (limit ${dur(limit)})` : "";
     const ack = t.delayAcknowledgedAt ? ` reason: ${clean(t.delayReason)}` : "";
+    const ret = RETURNING.includes(t.status) && t.unloadingAt
+      ? ` | returning: ${dur(minsBetween(t.unloadingAt, now))} since unloading, ${t.returnToFactoryAt ? `return started ${istTime(t.returnToFactoryAt)}` : "return NOT started yet"}`
+      : "";
     return [t.tripNumber, vehNo(t), drv(t.driverId), cust(t), t.movementCategory === "INLOADING" ? "IN" : "OUT",
-      t.status, `in status ${dur(age)}${late}${ack}`].map(clean).join(" | ");
+      t.status, `in status ${dur(age)}${late}${ack}${ret}`].map(clean).join(" | ");
   });
 
   // ── all trips in window (one line each)
@@ -190,9 +202,42 @@ async function buildSnapshot() {
       : "road -";
     return [t.tripNumber, istTime(t.gateInAt || t.arrivedAtFactoryAt || t.createdAt), vehNo(t), drv(t.driverId), cust(t),
       t.movementCategory === "INLOADING" ? "IN" : "OUT", t.status, t.distance ? `${t.distance}km` : "-", st, road,
-      `factory ${dur(a.factoryMins)}`, a.onTime ? "on-time" : "LATE", t.delayReason ? `reason: ${t.delayReason}` : ""]
+      `factory ${dur(a.factoryMins)}`,
+      `unload ${dur(minsBetween(t.arrivedAtCustomerAt, t.unloadingAt))}`,
+      a.ret ? `return ${a.ret.state === "RETURNING" ? "on the way" : "done"} ${dur(a.ret.totalMins)}${a.ret.travelMins != null ? ` (road ${dur(a.ret.travelMins)})` : ""}${a.ret.delayMins ? ` LATE +${dur(a.ret.delayMins)}` : ""}` : "return -",
+      a.onTime ? "on-time" : "LATE", t.delayReason ? `reason: ${t.delayReason}` : ""]
       .map(clean).join(" | ");
   });
+
+  // ── return journeys (starts at unloading)
+  const returning = rows.filter(({ a }) => a.ret?.state === "RETURNING");
+  const returned = rows.filter(({ a }) => a.ret?.state === "RETURNED" && a.ret.totalMins != null);
+  const avgOf = (list) => (list.length ? list.reduce((x, y) => x + y, 0) / list.length : null);
+  const retByDriver = {};
+  for (const { t, a } of returned) (retByDriver[t.driverId] = retByDriver[t.driverId] || []).push(a.ret.totalMins);
+  const returnLines = [
+    `Returning now: ${returning.length}${returning.length ? " — " + returning.map(({ t, a }) =>
+      `${t.tripNumber} ${vehNo(t)} ${drv(t.driverId)} ${dur(a.ret.totalMins)} since unloading${a.ret.plannedMins != null ? ` (expected ${dur(a.ret.plannedMins)})` : ""}${a.ret.delayMins ? ` LATE by ${dur(a.ret.delayMins)}` : ""}${a.ret.startedReturn ? "" : " (return not started)"}`).join("; ") : ""}`,
+    `Late returns (over expected = planned road time + ${15}m grace): ${rows.filter(({ a }) => a.returnDelayMins > 0).length} trips — ` +
+      (rows.filter(({ a }) => a.returnDelayMins > 0).slice(0, 15)
+        .map(({ t, a }) => `${t.tripNumber} ${vehNo(t)} ${drv(t.driverId)} +${dur(a.returnDelayMins)}${a.ret.state === "RETURNING" ? " (still on the way)" : ""}`).join("; ") || "none"),
+    `Returned (last ${WINDOW_DAYS} days): ${returned.length} trips, avg return ${dur(avgOf(returned.map(({ a }) => a.ret.totalMins)))}, ` +
+      `avg start delay ${dur(avgOf(returned.map(({ a }) => a.ret.startDelayMins).filter((m) => m != null)))}, ` +
+      `avg return road ${dur(avgOf(returned.map(({ a }) => a.ret.travelMins).filter((m) => m != null)))}`,
+    `Slowest returns: ${[...returned].sort((x, y) => y.a.ret.totalMins - x.a.ret.totalMins).slice(0, 5)
+      .map(({ t, a }) => `${t.tripNumber} ${vehNo(t)} ${drv(t.driverId)} ${dur(a.ret.totalMins)}`).join("; ") || "none"}`,
+    `Avg return by driver: ${Object.entries(retByDriver).map(([id, l]) => `${drv(id)} ${dur(avgOf(l))} (${l.length})`).join("; ") || "none"}`,
+  ];
+
+  // ── gate visitors (non-trip vehicles)
+  const inside = visits.filter((v) => v.status === "INSIDE");
+  const visitToday = visits.filter((v) => istDay(v.entryAt) === todayKey);
+  const visitLines = [
+    `Inside now: ${inside.length}${inside.length ? " — " + inside.slice(0, 30).map((v) =>
+      `${v.vehicleRegNo} (${clean(v.businessName)}${v.purpose ? `, ${clean(v.purpose)}` : ""}) since ${istTime(v.entryAt)}`).join("; ") : ""}`,
+    `Today: ${visitToday.length} entries, ${visitToday.filter((v) => v.exitAt).length} exited. Last ${WINDOW_DAYS} days: ${visits.length} entries.`,
+    `By business: ${sumBy(visits, (v) => clean(v.businessName) || "-", () => 1).slice(0, 20).map(([k, n]) => `${k} ${n}`).join("; ") || "none"}`,
+  ];
 
   // ── expenses
   const exp = expenses.map((e) => ({
@@ -203,6 +248,12 @@ async function buildSnapshot() {
     driver: drv(e.addedBy),
     vehicle: tripById[e.tripId] ? vehNo(tripById[e.tripId]) : "-",
     trip: tripById[e.tripId]?.tripNumber || "-",
+    // added after unloading = spent on the return journey
+    leg: (() => {
+      const t = tripById[e.tripId];
+      if (!t || t.movementCategory === "INLOADING" || !t.unloadingAt) return "onward";
+      return new Date(e.createdAt) >= new Date(t.unloadingAt) ? "return" : "onward";
+    })(),
   }));
   const total = (list) => list.reduce((n, e) => n + e.amount, 0);
   const expToday = exp.filter((e) => e.day === todayKey);
@@ -217,7 +268,7 @@ async function buildSnapshot() {
     d.trips += 1;
     if (a.onTime) d.onTime += 1;
     else d.lateTrips += 1;
-    d.delay += a.travelDelayMins + a.stageDelayMins;
+    d.delay += a.travelDelayMins + a.stageDelayMins + (a.returnDelayMins || 0);
   }
   const expByDriver = Object.fromEntries(sumBy(exp, (e) => e.addedBy, (e) => e.amount));
   const driverLines = Object.entries(drivers)
@@ -271,12 +322,13 @@ async function buildSnapshot() {
     `Last 7 days ${rs(total(expWeek))} by type: ${fmtPairs(sumBy(expWeek, (e) => e.type, (e) => e.amount))}`,
     `Last ${WINDOW_DAYS} days ${rs(total(exp))} (${exp.length} entries)`,
     `By type: ${fmtPairs(sumBy(exp, (e) => e.type, (e) => e.amount))}`,
+    `By trip leg (onward = before unloading, return = on the way back): ${fmtPairs(sumBy(exp, (e) => e.leg, (e) => e.amount))}`,
     `By driver: ${fmtPairs(sumBy(exp, (e) => e.driver, (e) => e.amount))}`,
     `By vehicle: ${fmtPairs(sumBy(exp, (e) => e.vehicle, (e) => e.amount))}`,
     `By day: ${fmtPairs(sumBy(exp, (e) => e.day, (e) => e.amount).sort((a, b) => (a[0] < b[0] ? 1 : -1)), 31)}`,
-    `Latest entries (date | driver | vehicle | trip | type | amount | note):`,
+    `Latest entries (date | driver | vehicle | trip | leg | type | amount | note):`,
     ...exp.slice(0, MAX_EXPENSE_LINES).map((e) =>
-      [istTime(e.expenseDate), e.driver, e.vehicle, e.trip, e.type, rs(e.amount), e.description].map(clean).join(" | ")),
+      [istTime(e.expenseDate), e.driver, e.vehicle, e.trip, e.leg, e.type, rs(e.amount), e.description].map(clean).join(" | ")),
     "",
     `## Drivers (last ${WINDOW_DAYS} days)`,
     ...(driverLines.length ? driverLines : ["none"]),
@@ -284,10 +336,16 @@ async function buildSnapshot() {
     `## Stage performance (last ${WINDOW_DAYS} days)`,
     ...stageLines,
     "",
+    `## Return journeys (return time counts from unloading done until back at factory)`,
+    ...returnLines,
+    "",
+    `## Gate visitors (other vehicles, not trips)`,
+    ...visitLines,
+    "",
     `## Vehicles: ${vehicles.length} total — ${byAvail || "none"}`,
     `Documents expired / expiring in 30 days: ${expiring.slice(0, 60).join("; ") || "none"}`,
     "",
-    `## Trips (trip | gate-in | vehicle | driver | customer | OUT/IN | status | distance | stage times | road plan vs actual | time in factory | result | delay reason)`,
+    `## Trips (trip | gate-in | vehicle | driver | customer | OUT/IN | status | distance | stage times | road plan vs actual | time in factory | unloading time | return | result | delay reason)`,
     ...tripLines,
   ].join("\n");
 
@@ -313,7 +371,7 @@ async function getSnapshot({ fresh = false } = {}) {
 /* ── prompt + output format ────────────────────────────────── */
 const SYSTEM = `You are the AI assistant inside Amber AI, a transport and gate operations app for a factory in India. You answer the company Director.
 
-The Director asks about trips, vehicles, drivers, delays, stage times, acknowledgement (SLA) times and driver expenses. Answer only from the DATA SNAPSHOT that follows; it is refreshed every 2 minutes. Never invent trips, names or numbers. If the answer is not in the snapshot (for example, older than its window), say so plainly and say what the snapshot does cover.
+The Director asks about trips, vehicles, drivers, delays, stage times, unloading and return journeys (vehicles coming back to the factory and how long the return took), gate visitors, acknowledgement (SLA) times and driver expenses. Answer only from the DATA SNAPSHOT that follows; it is refreshed every 2 minutes. Never invent trips, names or numbers. If the answer is not in the snapshot (for example, older than its window), say so plainly and say what the snapshot does cover.
 
 Language: reply in the language and script the Director used. Hinglish in Roman script gets Hinglish in Roman script; Hindi in Devanagari gets Hindi in Devanagari; English gets English. Questions may come from voice typing, so read past small spelling mistakes and match names loosely (vehicle numbers without spaces, partial driver names).
 

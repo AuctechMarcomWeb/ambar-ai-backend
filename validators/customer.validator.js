@@ -52,3 +52,17 @@ export const getCustomersQuerySchema = z.object({
   sortBy:         z.string().optional(),
   sortOrder:      z.enum(["asc", "desc"]).optional(),
 });
+
+// Dispatch Manager / Gate adds a missing customer while choosing it for a trip.
+// The app no longer asks travel time / distance: admin fills them in the
+// Customer master (they are copied onto every trip when set).
+export const quickCreateCustomerSchema = z.object({
+  partyName:       z.string().trim().min(2, "Customer name is required").max(200),
+  mobileNumber:    z.string().trim().regex(/^\+?\d{10,15}$/, "Enter a valid mobile number"),
+  contactPerson:   z.string().trim().max(100).optional().nullable(),
+  travelTime:      z.coerce.number().int("Travel time in whole hours").min(0).max(24, "Travel time is 0 – 24 hours")
+                    .optional().nullable(),
+  distance:        z.string().trim().max(50).optional().nullable(),
+  city:            z.string().trim().max(100).optional().nullable(),
+  shippingAddress: z.string().trim().max(500).optional().nullable(),
+});

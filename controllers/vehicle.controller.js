@@ -9,6 +9,7 @@ import { ApiResponse } from "../utils/ApiResponse.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { parsePagination, buildPaginationMeta } from "../utils/pagination.js";
 import { nextVehicleId } from "../utils/generateVehicleId.js";
+import { assertDriverNameFree } from "../utils/driverBusy.js";
 
 const ALLOWED_SORT = ["createdAt", "updatedAt", "vehicleId", "registrationNumber", "vehicleType", "operationalStatus", "currentAvailability", "insuranceExpiry"];
 
@@ -18,6 +19,20 @@ const INCLUDES = {
 };
 
 /* ── Helper ───────────────────────────────── */
+const isPrivateType = (t) => String(t || "").trim().toLowerCase() === "private";
+
+// Customer / supplier must exist and be active (only Private vehicles keep them)
+const assertParties = async ({ customerId, vendorId }) => {
+  if (customerId) {
+    const c = await prisma.customer.findUnique({ where: { id: customerId }, select: { isDeleted: true, status: true } });
+    if (!c || c.isDeleted || c.status !== "ACTIVE") throw new ApiError(404, "Customer not found or inactive.");
+  }
+  if (vendorId) {
+    const v = await prisma.vendor.findUnique({ where: { id: vendorId }, select: { isDeleted: true, status: true } });
+    if (!v || v.isDeleted || v.status !== "ACTIVE") throw new ApiError(404, "Supplier not found or inactive.");
+  }
+};
+
 function buildData(body) {
   return {
     registrationNumber:  body.registrationNumber?.trim().toUpperCase(),
@@ -34,6 +49,8 @@ function buildData(body) {
     vehiclePhoto:        body.vehiclePhoto || null,
     ownershipType:       body.ownershipType,
     ownerTransporter:    body.ownerTransporter || null,
+    customerId:          isPrivateType(body.ownershipType) ? body.customerId || null : null,
+    vendorId:            isPrivateType(body.ownershipType) ? body.vendorId || null : null,
     assignedDriver:      body.assignedDriver || null,
     departmentId:        body.departmentId || null,
     facilityId:          body.facilityId || null,
@@ -65,13 +82,16 @@ export const createVehicle = asyncHandler(async (req, res) => {
   const regNo = req.body.registrationNumber?.trim().toUpperCase();
   const conflict = await prisma.vehicle.findUnique({ where: { registrationNumber: regNo }, select: { id: true } });
   if (conflict) throw new ApiError(409, "Registration number already exists.");
+  // A driver on a trip cannot be assigned to another vehicle
+  if (req.body.assignedDriver) await assertDriverNameFree({ name: req.body.assignedDriver, forRegNo: regNo });
+  if (isPrivateType(req.body.ownershipType)) await assertParties(req.body);
 
   const vehicle = await prisma.vehicle.create({
     data: { vehicleId: await nextVehicleId(), ...buildData(req.body) },
     include: INCLUDES,
   });
 
-  return ApiResponse.success(res, 201, "Vehicle created successfully.", vehicle);
+  return ApiResponse.success(res, 201, "Vehicle created successfully.", (await withParties([vehicle]))[0]);
 });
 
 /* ── Get All ──────────────────────────────── */
@@ -122,22 +142,39 @@ export const getAllVehicles = asyncHandler(async (req, res) => {
     }),
   ]);
 
-  return ApiResponse.success(res, 200, "Vehicles fetched successfully.", vehicles, {
+  return ApiResponse.success(res, 200, "Vehicles fetched successfully.", await withParties(vehicles), {
     pagination: buildPaginationMeta({ isPagination, totalRecords: total, page, limit }),
   });
 });
+
+/* ── Private vehicle: its customer / supplier (plain ids on Vehicle) ── */
+const withParties = async (list) => {
+  const custIds = [...new Set(list.map((v) => v.customerId).filter(Boolean))];
+  const vendIds = [...new Set(list.map((v) => v.vendorId).filter(Boolean))];
+  const [custs, vends] = await Promise.all([
+    custIds.length
+      ? prisma.customer.findMany({ where: { id: { in: custIds } }, select: { id: true, partyCode: true, partyName: true, isDeleted: true } })
+      : [],
+    vendIds.length
+      ? prisma.vendor.findMany({ where: { id: { in: vendIds } }, select: { id: true, vendorCode: true, vendorName: true, isDeleted: true } })
+      : [],
+  ]);
+  const c = Object.fromEntries(custs.map((x) => [x.id, x]));
+  const s = Object.fromEntries(vends.map((x) => [x.id, x]));
+  return list.map((v) => ({ ...v, customer: c[v.customerId] || null, supplier: s[v.vendorId] || null }));
+};
 
 /* ── Get By ID / VehicleId ────────────────── */
 export const getVehicleById = asyncHandler(async (req, res) => {
   const v = await prisma.vehicle.findUnique({ where: { id: req.params.id }, include: INCLUDES });
   if (!v || v.isDeleted) throw new ApiError(404, "Vehicle not found.");
-  return ApiResponse.success(res, 200, "Vehicle fetched successfully.", v);
+  return ApiResponse.success(res, 200, "Vehicle fetched successfully.", (await withParties([v]))[0]);
 });
 
 export const getVehicleByVehicleId = asyncHandler(async (req, res) => {
   const v = await prisma.vehicle.findUnique({ where: { vehicleId: req.params.vehicleId.toUpperCase() }, include: INCLUDES });
   if (!v || v.isDeleted) throw new ApiError(404, "Vehicle not found.");
-  return ApiResponse.success(res, 200, "Vehicle fetched successfully.", v);
+  return ApiResponse.success(res, 200, "Vehicle fetched successfully.", (await withParties([v]))[0]);
 });
 
 /* ── Update ───────────────────────────────── */
@@ -163,14 +200,31 @@ export const updateVehicle = asyncHandler(async (req, res) => {
     "currentAvailability","odometerReading","lastServiceDate","nextServiceDue",
     "gpsEnabled","gpsDeviceId","rcNumber","rcExpiry","insurancePolicyNo","insuranceCompany",
     "insuranceExpiry","fitnessExpiry","permitType","permitNumber","permitExpiry","pucExpiry",
-    "complianceDocuments","documentFiles","operationalStatus","remarks"];
+    "complianceDocuments","documentFiles","operationalStatus","remarks","customerId","vendorId"];
 
   fields.forEach((f) => {
     if (b[f] !== undefined) data[f] = b[f] ?? null;
   });
 
+  // Customer / supplier: only for a Private vehicle (cleared when it stops being Private)
+  if (!isPrivateType(data.ownershipType ?? existing.ownershipType)) {
+    if (existing.customerId || data.customerId) data.customerId = null;
+    if (existing.vendorId || data.vendorId) data.vendorId = null;
+  } else {
+    await assertParties({
+      customerId: data.customerId !== existing.customerId ? data.customerId : null,
+      vendorId: data.vendorId !== existing.vendorId ? data.vendorId : null,
+    });
+  }
+
+  // New / changed driver: not allowed while he is on a trip with another vehicle
+  const newDriver = String(data.assignedDriver || "").trim();
+  if (newDriver && newDriver.toLowerCase() !== String(existing.assignedDriver || "").trim().toLowerCase()) {
+    await assertDriverNameFree({ name: newDriver, forRegNo: data.registrationNumber || existing.registrationNumber });
+  }
+
   const updated = await prisma.vehicle.update({ where: { id }, data, include: INCLUDES });
-  return ApiResponse.success(res, 200, "Vehicle updated successfully.", updated);
+  return ApiResponse.success(res, 200, "Vehicle updated successfully.", (await withParties([updated]))[0]);
 });
 
 /* ── Operational Status ───────────────────── */
@@ -223,15 +277,15 @@ const OPEN_TRIP = { notIn: ["TRIP_COMPLETE", "CANCELLED"] };
 export const getGateVehicles = asyncHandler(async (req, res) => {
   const [vehicles, openTrips] = await Promise.all([
     prisma.vehicle.findMany({
-      // Private (guest) vehicles do not run trips → not in the gate Registered list
+      // Every active registered vehicle (Own / Rental / Private) runs trips.
+      // Guest vehicles are not in this table (they are GateVisit rows).
       where: {
         isDeleted: false,
         operationalStatus: "ACTIVE",
-        NOT: { ownershipType: { equals: "Private", mode: "insensitive" } },
       },
       select: {
         id: true, vehicleId: true, registrationNumber: true, vehicleType: true,
-        ownershipType: true, ownerTransporter: true, assignedDriver: true,
+        ownershipType: true, ownerTransporter: true, assignedDriver: true, customerId: true, vendorId: true,
       },
       orderBy: { registrationNumber: "asc" },
     }),
@@ -261,6 +315,71 @@ export const getGateVehicles = asyncHandler(async (req, res) => {
     if (key && !driverByKey[key]) driverByKey[key] = d;
   }
 
+  // Private vehicle: its customer (saved on the vehicle, else its last trip's) is pre-selected at gate entry
+  const privateVehicles = vehicles.filter((v) => String(v.ownershipType || "").toLowerCase() === "private");
+  const privateIds = privateVehicles.filter((v) => !v.customerId).map((v) => v.id);
+  const lastCustomerTrips = privateIds.length
+    ? await prisma.trip.findMany({
+        where: { vehicleId: { in: privateIds }, customerId: { not: null }, status: { not: "CANCELLED" } },
+        orderBy: { createdAt: "desc" },
+        distinct: ["vehicleId"],
+        select: { vehicleId: true, customerId: true },
+      })
+    : [];
+  const wantedCustomerIds = [
+    ...new Set([...privateVehicles.map((v) => v.customerId), ...lastCustomerTrips.map((t) => t.customerId)].filter(Boolean)),
+  ];
+  const custRows = wantedCustomerIds.length
+    ? await prisma.customer.findMany({
+        where: { id: { in: wantedCustomerIds }, isDeleted: false, status: "ACTIVE" },
+        select: { id: true, partyName: true },
+      })
+    : [];
+  const custById = Object.fromEntries(custRows.map((c) => [c.id, c]));
+  const lastCustomer = Object.fromEntries(
+    lastCustomerTrips.filter((t) => custById[t.customerId]).map((t) => [t.vehicleId, custById[t.customerId]]),
+  );
+  for (const v of privateVehicles) {
+    if (v.customerId && custById[v.customerId]) lastCustomer[v.id] = custById[v.customerId];
+  }
+
+  // Private vehicle: its supplier (saved on the vehicle, else its last trip's) and the movement of its last trip
+  const allPrivateIds = privateVehicles.map((v) => v.id);
+  const [lastVendorTrips, lastTrips] = allPrivateIds.length
+    ? await Promise.all([
+        prisma.trip.findMany({
+          where: { vehicleId: { in: allPrivateIds }, vendorId: { not: null }, status: { not: "CANCELLED" } },
+          orderBy: { createdAt: "desc" },
+          distinct: ["vehicleId"],
+          select: { vehicleId: true, vendorId: true },
+        }),
+        prisma.trip.findMany({
+          where: { vehicleId: { in: allPrivateIds }, movementCategory: { not: null }, status: { not: "CANCELLED" } },
+          orderBy: { createdAt: "desc" },
+          distinct: ["vehicleId"],
+          select: { vehicleId: true, movementCategory: true },
+        }),
+      ])
+    : [[], []];
+  const wantedVendorIds = [
+    ...new Set([...privateVehicles.map((v) => v.vendorId), ...lastVendorTrips.map((t) => t.vendorId)].filter(Boolean)),
+  ];
+  const vendorRows = wantedVendorIds.length
+    ? await prisma.vendor.findMany({
+        where: { id: { in: wantedVendorIds }, isDeleted: false, status: "ACTIVE" },
+        select: { id: true, vendorName: true },
+      })
+    : [];
+  const vendorById = Object.fromEntries(vendorRows.map((x) => [x.id, x]));
+  const lastSupplier = Object.fromEntries(
+    lastVendorTrips.filter((t) => vendorById[t.vendorId]).map((t) => [t.vehicleId, vendorById[t.vendorId]]),
+  );
+  // Supplier saved on the vehicle wins over the last trip's
+  for (const v of privateVehicles) {
+    if (v.vendorId && vendorById[v.vendorId]) lastSupplier[v.id] = vendorById[v.vendorId];
+  }
+  const lastMovement = Object.fromEntries(lastTrips.map((t) => [t.vehicleId, t.movementCategory]));
+
   const data = vehicles.map((v) => {
     const trip = tripByVehicle[v.id] || null;
     const gateState = !trip ? "AVAILABLE" : trip.status === "ARRIVED_AT_FACTORY" ? "ARRIVED" : "ON_TRIP";
@@ -276,6 +395,9 @@ export const getGateVehicles = asyncHandler(async (req, res) => {
         ? { id: d.id, name: d.name, phone: d.phone, busyTrip: busyDriver[d.id] || null }
         : null,
       openTrip: trip ? { ...trip, driverName: driverName[trip.driverId] || null } : null,
+      lastCustomer: lastCustomer[v.id] || null,
+      lastSupplier: lastSupplier[v.id] || null,
+      lastMovement: lastMovement[v.id] || null,
     };
   });
 

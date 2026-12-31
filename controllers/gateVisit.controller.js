@@ -26,14 +26,21 @@ export const createGateVisit = asyncHandler(async (req, res) => {
   const { vehicleType, driverName, driverMobile, businessName, purpose } = req.body;
   const regNo = normRegNo(req.body.vehicleRegNo);
 
-  // A vehicle in the master is a company vehicle → it must use the trip gate-in.
-  // (Master may store numbers with spaces, so compare normalized.)
+  // A registered vehicle may come as a visitor (no loading / unloading), but not
+  // while it has an open trip. (Master may store numbers with spaces → normalized.)
   const masters = await prisma.vehicle.findMany({
     where: { isDeleted: false },
-    select: { registrationNumber: true },
+    select: { id: true, registrationNumber: true },
   });
-  if (masters.some((v) => normRegNo(v.registrationNumber) === regNo)) {
-    throw new ApiError(409, "This is a registered company vehicle. Do its entry from the Registered list.");
+  const master = masters.find((v) => normRegNo(v.registrationNumber) === regNo);
+  if (master) {
+    const open = await prisma.trip.findFirst({
+      where: { vehicleId: master.id, status: { notIn: ["TRIP_COMPLETE", "CANCELLED"] } },
+      select: { tripNumber: true, status: true },
+    });
+    if (open) {
+      throw new ApiError(409, `${master.registrationNumber} has an open trip ${open.tripNumber}. It cannot enter as a visitor.`);
+    }
   }
 
   const inside = await prisma.gateVisit.findFirst({

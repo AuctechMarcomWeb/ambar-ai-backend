@@ -23,10 +23,12 @@ model Trip {
   actualMaterial        String?
   actualQuantity        Float?
   loadingPhoto          String?
+  loadingPhotos         String[]          @default([])
   loadingRemark         String?
   loadingBy             String?
   loadingAt             DateTime?
   billNumber            String?
+  billNumbers           String[]          @default([])
   billPhoto             String?
   billRemark            String?
   billGeneratedBy       String?

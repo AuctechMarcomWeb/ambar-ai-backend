@@ -1,5 +1,12 @@
 import { z } from "zod";
 const statusEnum = z.enum(["ACTIVE", "INACTIVE"]);
+export const TRANSPORTER_TYPES = ["Own", "Rental", "Private"];
+// Accepts any case ("own", "RENTAL") and stores the canonical label
+const typeEnum = z
+  .string()
+  .trim()
+  .transform((v) => TRANSPORTER_TYPES.find((t) => t.toLowerCase() === v.toLowerCase()) ?? v)
+  .pipe(z.enum(TRANSPORTER_TYPES, { message: "Transporter type must be Own, Rental or Private" }));
 
 export const createTransporterSchema = z.object({
   transporterName:  z.string().trim().min(2).max(200),
@@ -10,6 +17,7 @@ export const createTransporterSchema = z.object({
   panNumber:        z.string().trim().max(20).optional().nullable(),
   address:          z.string().trim().max(500).optional().nullable(),
   serviceArea:      z.string().trim().max(200).optional().nullable(),
+  transporterType:  typeEnum.optional().nullable(),
   bankName:         z.string().trim().max(100).optional().nullable(),
   accountNumber:    z.string().trim().max(50).optional().nullable(),
   ifscCode:         z.string().trim().max(20).optional().nullable(),
@@ -28,6 +36,7 @@ export const updateTransporterSchema = z
     panNumber:        z.string().trim().max(20).optional().nullable(),
     address:          z.string().trim().max(500).optional().nullable(),
     serviceArea:      z.string().trim().max(200).optional().nullable(),
+    transporterType:  typeEnum.optional().nullable(),
     bankName:         z.string().trim().max(100).optional().nullable(),
     accountNumber:    z.string().trim().max(50).optional().nullable(),
     ifscCode:         z.string().trim().max(20).optional().nullable(),
@@ -43,6 +52,7 @@ export const getTransportersQuerySchema = z.object({
   isPagination:   z.enum(["true", "false"]).optional(),
   search:         z.string().optional(),
   serviceArea:    z.string().optional(),
+  transporterType: z.string().optional(),
   status:         statusEnum.optional(),
   includeDeleted: z.enum(["true", "false"]).optional(),
   startDate:      z.string().optional(),

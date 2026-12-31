@@ -11,6 +11,7 @@
  * trend  → day-wise arrived / completed (within the range, max 31 days)
  */
 import prisma from "../config/db.js";
+import { Prisma } from "../generated/prisma/index.js";
 import { ApiError } from "../utils/ApiError.js";
 import { ApiResponse } from "../utils/ApiResponse.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
@@ -73,6 +74,7 @@ export const getDashboardReport = asyncHandler(async (req, res) => {
     arrived, gateIn, assigned, loaded, billed, gateOut, completed,
     periodByMovement,
     expenseAgg,
+    expenseLegs,
     slaCandidates,
     recentLogs,
     trendArrived,
@@ -101,6 +103,18 @@ export const getDashboardReport = asyncHandler(async (req, res) => {
       _sum: { amount: true },
       _count: { _all: true },
     }),
+    // Same expenses split by trip leg: added after unloading = return trip
+    prisma.$queryRaw(Prisma.sql`
+      SELECT CASE WHEN t."unloadingAt" IS NOT NULL
+                   AND COALESCE(t."movementCategory"::text, '') <> 'INLOADING'
+                   AND e."createdAt" >= t."unloadingAt"
+                  THEN 'RETURN' ELSE 'ONWARD' END AS leg,
+             SUM(e."amount")::float AS amount,
+             COUNT(*)::int AS count
+      FROM "TripExpense" e
+      LEFT JOIN "Trip" t ON t."id" = e."tripId"
+      WHERE e."expenseDate" BETWEEN ${start} AND ${end}
+      GROUP BY 1`),
     prisma.trip.findMany({
       where: { status: { in: SLA.map((s) => s.status) } },
       select: {
@@ -167,10 +181,15 @@ export const getDashboardReport = asyncHandler(async (req, res) => {
     ? await prisma.user.findMany({ where: { id: { in: performerIds } }, select: { id: true, name: true, roles: true } })
     : [];
   const performerMap = Object.fromEntries(performers.map((u) => [u.id, u]));
+  // Start Loading reverted is stored as CANCELLED + type UNDO: show it as its own event (not "trip cancelled")
+  const isLoadingRevert = (l) => {
+    if (l.action !== "CANCELLED" || !l.metadata) return false;
+    try { const m = JSON.parse(l.metadata); return m?.type === "UNDO" && m?.step === "LOADING_START"; } catch { return false; }
+  };
   const recent = recentLogs.map((l) => ({
     id: l.id,
     tripId: l.tripId,
-    action: l.action,
+    action: isLoadingRevert(l) ? "LOADING_START_REVERTED" : l.action,
     note: l.note,
     performedAt: l.performedAt,
     tripNumber: l.trip?.tripNumber || null,
@@ -200,6 +219,15 @@ export const getDashboardReport = asyncHandler(async (req, res) => {
       ...movementCount(periodByMovement),
       expenseTotal: expenseAgg._sum.amount || 0,
       expenseCount: expenseAgg._count._all || 0,
+      ...(() => {
+        const leg = (k) => expenseLegs.find((g) => g.leg === k) || { amount: 0, count: 0 };
+        return {
+          onwardExpenseTotal: leg("ONWARD").amount || 0,
+          onwardExpenseCount: leg("ONWARD").count || 0,
+          returnExpenseTotal: leg("RETURN").amount || 0,
+          returnExpenseCount: leg("RETURN").count || 0,
+        };
+      })(),
     },
     sla: {
       overdue: slaItems.length,

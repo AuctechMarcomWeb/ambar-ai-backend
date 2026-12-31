@@ -22,6 +22,7 @@ import { ApiResponse } from "../utils/ApiResponse.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { notifyTripCorrection } from "../services/tripNotification.service.js";
 import { populateTripById } from "./trip.controller.js";
+import { cleanInvoiceList, joinInvoices, invoiceSafe } from "../utils/invoice.js";
 
 const ADMINS = ["SUPERADMIN", "ADMIN"];
 
@@ -182,12 +183,29 @@ export const editTripStep = asyncHandler(async (req, res) => {
       extraMeta.dispatchManagerName = dm.name;
     }
   } else if (step === "LOADING") {
-    changes = pick(b, ["actualMaterial", "actualQuantity", "unit", "loadingPhoto", "loadingRemark"]);
+    changes = pick(b, ["actualMaterial", "actualQuantity", "unit", "loadingPhoto", "loadingPhotos", "loadingRemark"]);
+    // Photo list (1–5): the first one stays in the old single column
+    if (changes.loadingPhotos) {
+      changes.loadingPhotos = [...new Set(changes.loadingPhotos)];
+      changes.loadingPhoto = changes.loadingPhotos[0];
+    } else if (changes.loadingPhoto) {
+      changes.loadingPhotos = [changes.loadingPhoto];
+    }
   } else if (step === "BILL") {
-    changes = pick(b, ["billNumber", "billPhoto", "billRemark"]);
-    if (changes.billNumber) {
-      const dup = await prisma.trip.findFirst({ where: { billNumber: changes.billNumber }, select: { id: true } });
-      if (dup && dup.id !== tripId) throw new ApiError(409, `Bill number ${changes.billNumber} already exists.`);
+    changes = pick(b, ["billNumbers", "billNumber", "billPhoto", "billRemark"]);
+    if (changes.billNumbers || changes.billNumber) {
+      const invoices = cleanInvoiceList(changes.billNumbers || [changes.billNumber]);
+      if (!invoices.length) throw new ApiError(422, "Enter at least one invoice number.");
+      const dup = await prisma.trip.findFirst({
+        where: { id: { not: tripId }, billNumbers: { hasSome: invoices } },
+        select: { billNumbers: true, tripNumber: true },
+      });
+      if (dup) {
+        const n = invoices.find((x) => dup.billNumbers.includes(x));
+        throw new ApiError(409, `Invoice ${n} is already on trip ${dup.tripNumber}.`);
+      }
+      changes.billNumbers = invoices;
+      changes.billNumber = joinInvoices(invoices);
     }
   }
 
@@ -227,7 +245,7 @@ export const editTripStep = asyncHandler(async (req, res) => {
     previousDispatchManagerId: trip.dispatchManagerId,
   });
 
-  return ApiResponse.success(res, 200, `${cfg.label} updated.`, populated);
+  return ApiResponse.success(res, 200, `${cfg.label} updated.`, invoiceSafe(populated, req.user.roles || []));
 });
 
 // ─────────────────────────────────────────────
@@ -285,6 +303,7 @@ export const undoTripStep = asyncHandler(async (req, res) => {
       actualMaterial: null,
       actualQuantity: null,
       loadingPhoto: null,
+      loadingPhotos: [],
       loadingRemark: null,
       loadingBy: null,
       loadingAt: null,
@@ -295,6 +314,7 @@ export const undoTripStep = asyncHandler(async (req, res) => {
     data = {
       status: toStatus,
       billNumber: null,
+      billNumbers: [],
       billPhoto: null,
       billRemark: null,
       billGeneratedBy: null,
@@ -331,6 +351,6 @@ export const undoTripStep = asyncHandler(async (req, res) => {
     res,
     200,
     toStatus === "CANCELLED" ? "Gate entry cancelled. Trip closed." : `${cfg.label} cancelled.`,
-    populated,
+    invoiceSafe(populated, req.user.roles || []),
   );
 });

@@ -1,0 +1,16 @@
+[
+  {
+    "id": "c8aab5b8-4b76-43f8-a22a-92ba7b6edae6",
+    "tripNumber": "TRP-0001",
+    "status": "GATE_IN_COMPLETE",
+    "createdAt": "2026-12-30T07:26:32.342Z",
+    "updatedAt": "2026-12-30T07:26:32.338Z"
+  },
+  {
+    "id": "4ee73496-b7dc-4c88-a414-9473312844a4",
+    "tripNumber": "TRP-0002",
+    "status": "GATE_IN_COMPLETE",
+    "createdAt": "2026-12-30T09:28:10.709Z",
+    "updatedAt": "2026-12-30T09:28:10.406Z"
+  }
+]
